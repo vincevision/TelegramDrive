@@ -154,3 +154,28 @@ def test_logout_removes_session_and_optionally_index(tmp_path):
     assert cmd_logout(args) == 0
     assert not (tmp_path / "db.sqlite").exists()
     assert not (tmp_path / "cache").exists()
+
+
+def test_doctor_reports_problems_without_crashing(tmp_path, monkeypatch, capsys):
+    from telegramdrive.cli import cmd_doctor
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("api_id: 0\napi_hash: ''\nphone: '0712'\n"
+                        f"session_file: {tmp_path / 's'}\ndb_path: {tmp_path / 'db'}\n"
+                        f"cache_dir: {tmp_path / 'c'}\n")
+    import socket as _socket
+
+    monkeypatch.setattr(_socket, "create_connection",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("blocked")))
+
+    class Boom(TelegramClient):
+        async def _open(self):
+            raise OSError("no route")
+
+    monkeypatch.setattr("telegramdrive.telegram_client.TelegramClient", Boom)
+    args = type("A", (), {"config": str(cfg_file)})()
+    assert cmd_doctor(args) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] api_id + api_hash set" in out
+    assert "[FAIL] phone in international format" in out
+    assert "problem(s) found" in out

@@ -68,11 +68,15 @@ class TelegramClient:
         self._chat = None  # resolved backup chat entity
 
     # -- lifecycle -----------------------------------------------------
-    async def connect(self) -> None:
+    async def _open(self) -> None:
+        """Create the Telethon client and connect, without logging in."""
         self._client = _TelethonClient(
             str(self.cfg.session_path), self.cfg.api_id, self.cfg.api_hash
         )
         await self._client.connect()
+
+    async def connect(self) -> None:
+        await self._open()
         await self._ensure_authorized()
 
     async def _ensure_authorized(self) -> None:
@@ -149,15 +153,26 @@ class TelegramClient:
             print("Open Telegram on your phone → Settings → Devices → Link Device")
             print("(or 'Scan QR code'), then scan this QR code:")
             print()
+            png_path = self.cfg.session_path.parent / "login-qr.png"
             try:
                 import qrcode
 
                 q = qrcode.QRCode(border=2)
                 q.add_data(qr.url)
                 q.make(fit=True)
-                print(q.get_ascii(invert=True))
+                try:
+                    print(q.get_ascii(invert=True))
+                except Exception:  # terminal can't render blocks
+                    pass
+                try:
+                    from qrcode.image.pure import PyPNGImage
+
+                    q.make_image(image_factory=PyPNGImage).save(png_path)
+                    print(f"If the blocks look garbled, open the image instead: {png_path}")
+                except Exception:
+                    print(f"QR link: {qr.url}")
             except ImportError:
-                print(f"  {qr.url}")
+                print(f"QR link: {qr.url}")
             print("Waiting for approval in Telegram (Ctrl+C to cancel)...")
             try:
                 user = await qr.wait()

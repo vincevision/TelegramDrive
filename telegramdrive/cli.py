@@ -301,6 +301,122 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    """Check everything that can make login/mount fail, and print one verdict."""
+    import platform
+    import re
+    import socket
+    import time
+
+    cfg = load_config(args.config)
+    problems: list[str] = []
+
+    def line(ok, label, detail=""):
+        mark = "OK  " if ok else "FAIL"
+        print(f"[{mark}] {label}" + (f" — {detail}" if detail else ""))
+        if not ok:
+            problems.append(label)
+
+    print("TelegramDrive doctor\n" + "-" * 60)
+    print(f"version   {__import__('telegramdrive').__version__}")
+    print(f"python    {platform.python_version()} ({platform.system()} {platform.machine()})")
+    print(f"config    {Path(args.config or '~/.telegramdrive/config.yaml').expanduser()}")
+    print("-" * 60)
+
+    # 1. config
+    line(bool(cfg.api_id and cfg.api_hash), "api_id + api_hash set",
+         "get them at https://my.telegram.org/apps" if not cfg.api_hash else "")
+    phone = cfg.phone or ""
+    phone_ok = bool(re.fullmatch(r"\+\d{7,15}", phone))
+    line(phone_ok, "phone in international format",
+         "" if phone_ok else
+         (f"got {phone!r}; should look like +254712345678" if phone else "not set"))
+
+    # 2. network to Telegram DCs
+    reachable = 0
+    for host in ("149.154.167.51", "149.154.167.91", "91.108.56.130"):
+        try:
+            with socket.create_connection((host, 443), timeout=5):
+                reachable += 1
+        except OSError:
+            pass
+    line(reachable > 0, "network to Telegram (TCP 443)",
+         f"{reachable}/3 data centres reachable" if reachable else
+         "cannot reach Telegram — check VPN/proxy/firewall")
+
+    # 3. session + auth + server clock skew
+    async def _check():
+        from .telegram_client import TelegramClient
+
+        client = TelegramClient(cfg, _store(cfg), allow_interactive_login=False)
+        await client._open()
+        try:
+            authorized = await client._client.is_user_authorized()
+            offset = getattr(getattr(client._client, "_sender", None), "_state", None)
+            skew_s = getattr(offset, "time_offset", 0) or 0
+            me = None
+            if authorized:
+                me = await client._client.get_me()
+            sent = None
+            if not authorized and phone:
+                sent = await client._client.send_code_request(phone)
+            return authorized, skew_s, me, sent
+        finally:
+            await client._client.disconnect()
+
+    try:
+        authorized, skew_s, me, sent = asyncio.run(_check())
+    except Exception as exc:  # noqa: BLE001 - doctor must never crash
+        line(False, "connect to Telegram with your api_id/api_hash", f"{type(exc).__name__}: {exc}")
+        authorized = me = sent = None
+        skew_s = 0
+    else:
+        line(True, "connect to Telegram with your api_id/api_hash")
+        line(abs(skew_s) < 60, "system clock matches Telegram",
+             f"off by {skew_s:.0f}s — fix with `sudo timedatectl set-ntp true`"
+             if abs(skew_s) >= 60 else f"off by {skew_s:.0f}s")
+        line(bool(authorized), "logged in", "" if authorized else
+             "not logged in yet — run `telegramdrive login --qr`")
+        if me is not None:
+            print(f"         logged in as {me.first_name} (@{me.username or 'no username'}) "
+                  f"{me.phone or ''}")
+        if sent is not None:
+            kind = type(sent.type).__name__.replace("SentCodeType", "")
+            length = getattr(sent.type, "length", "?")
+            print(f"         Telegram would deliver a {length}-digit code by {kind}")
+
+    # 5. FUSE readiness
+    fusepy_ok = True
+    try:
+        import fuse  # noqa: F401
+    except Exception:
+        fusepy_ok = False
+    line(fusepy_ok, "fusepy installed", "use `--mode mirror` if you skip FUSE")
+    import ctypes
+    import ctypes.util
+    try:
+        ctypes.CDLL("libfuse.so.2")
+        has_libfuse = True
+    except OSError:
+        has_libfuse = bool(ctypes.util.find_library("fuse"))
+    line(has_libfuse, "libfuse.so.2 present",
+         "sudo apt install libfuse2t64" if not has_libfuse else "")
+    line(Path("/dev/fuse").exists(), "/dev/fuse device",
+         "sudo modprobe fuse" if not Path("/dev/fuse").exists() else "")
+
+    print("-" * 60)
+    if problems:
+        print(f"{len(problems)} problem(s) found:")
+        for p in problems:
+            print(f"  - {p}")
+        print("\nLeast-friction path: `telegramdrive login --qr`  (scan with your phone),")
+        print("then `telegramdrive mount --mode mirror` (works without FUSE).")
+    else:
+        print("Everything checks out. Try `telegramdrive mount`.")
+    print(f"\nReport this output when asking for help. Checked at {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    return 0 if not problems else 1
+
+
 def cmd_gui(args) -> int:
     from .gui import run_gui
 
@@ -348,6 +464,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="show configuration and drive stats")
     sub.add_parser("gui", help="open the desktop GUI")
+    sub.add_parser("doctor", help="diagnose login and mount problems")
     return p
 
 
@@ -358,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         "init": cmd_init, "login": cmd_login, "logout": cmd_logout, "mount": cmd_mount,
         "sync": cmd_sync, "upload": cmd_upload, "download": cmd_download,
         "list": cmd_list, "delete": cmd_delete, "status": cmd_status,
-        "gui": cmd_gui,
+        "gui": cmd_gui, "doctor": cmd_doctor,
     }
     try:
         return handlers[args.command](args)
