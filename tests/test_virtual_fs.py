@@ -48,3 +48,46 @@ def test_rename(vfs):
     vfs.release(fh)
     vfs.rename("/old.txt", "/new.txt")
     assert vfs.store.get("/new.txt") is not None
+
+
+class RecordingClient:
+    def __init__(self):
+        self.uploads = []
+        self.downloads = []
+
+    def upload_file(self, local_path, remote_path=None):
+        self.uploads.append((str(remote_path), open(local_path, "rb").read()))
+
+    def download_file(self, remote_path, dest):
+        self.downloads.append(remote_path)
+        dest.write_bytes(b"from-telegram")
+
+
+def test_write_triggers_upload_to_telegram(tmp_path):
+    cfg = Config(cache_dir=str(tmp_path / "cache"), db_path=str(tmp_path / "db.sqlite"))
+    store = MetadataStore(cfg.db_file)
+    client = RecordingClient()
+    vfs = VirtualFS(cfg, store, client_factory=lambda: client)
+
+    vfs.create("/hello.txt")
+    fh = vfs.open("/hello.txt", os.O_RDWR)
+    vfs.write(fh, 0, b"hello drive")
+    vfs.flush(fh)
+    vfs.release(fh)
+
+    assert client.uploads == [("/hello.txt", b"hello drive")]
+    rec = store.get("/hello.txt")
+    assert rec.size == len(b"hello drive")
+
+
+def test_reading_uncached_file_downloads_once(tmp_path):
+    cfg = Config(cache_dir=str(tmp_path / "cache"), db_path=str(tmp_path / "db.sqlite"))
+    store = MetadataStore(cfg.db_file)
+    store.upsert(FileRecord(path="/remote.txt", name="remote.txt", size=12,
+                            telegram_msg_id=1))
+    client = RecordingClient()
+    vfs = VirtualFS(cfg, store, client_factory=lambda: client)
+
+    assert vfs.read_path("/remote.txt", 0, 100) == b"from-telegram"
+    assert vfs.read_path("/remote.txt", 0, 100) == b"from-telegram"
+    assert client.downloads == ["/remote.txt"]  # cached after first read
