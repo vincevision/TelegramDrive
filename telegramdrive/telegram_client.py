@@ -26,6 +26,7 @@ from telethon.errors import (
     PhoneCodeInvalidError,
     SessionPasswordNeededError,
 )
+from telethon.tl import types as tl_types
 
 from .config import Config
 from .metadata import FileRecord, MetadataStore
@@ -90,11 +91,28 @@ class TelegramClient:
         phone = self.cfg.phone or input("Telegram phone (e.g. +254700000000): ").strip()
         self.cfg.phone = phone
         for attempt in range(3):
-            await self._client.send_code_request(phone)
-            code = input(
-                "Enter the 5-digit code from your Telegram app (check the "
-                "'Telegram login code' chat, not SMS): "
-            ).strip()
+            try:
+                sent = await self._client.send_code_request(phone)
+            except FloodWaitError as e:
+                wait = int(getattr(e, "seconds", 30))
+                raise TelegramDriveError(
+                    f"Telegram throttled login codes — wait {wait} seconds "
+                    f"before trying `telegramdrive login` again."
+                ) from None
+
+            code_type = type(sent.type).__name__
+            length = getattr(sent.type, "length", 5)
+            if isinstance(sent.type, (tl_types.auth.SentCodeTypeApp,)) or "App" in code_type:
+                where = (
+                    "your Telegram app — open the chat named 'Telegram' "
+                    "(check Archived chats and notifications too)"
+                )
+            elif "Sms" in code_type or "Call" in code_type:
+                where = "SMS / phone call to your phone number"
+            else:
+                where = "your Telegram app or SMS"
+            print(f"Telegram sent a {length}-digit code to {where}.")
+            code = input(f"Enter the {length}-digit code: ").strip()
             try:
                 await self._client.sign_in(phone, code)
             except PhoneCodeInvalidError:

@@ -9,10 +9,14 @@ from telegramdrive.telegram_client import TelegramClient, TelegramDriveError
 from telethon.errors import PhoneCodeInvalidError
 
 
+from telethon.tl import types as tl_types
+
+
 class FakeTelethon:
-    def __init__(self, authorized=False, bad_codes=0):
+    def __init__(self, authorized=False, bad_codes=0, code_type=None):
         self.authorized = authorized
         self.bad_codes = bad_codes
+        self.code_type = code_type or tl_types.auth.SentCodeTypeApp(length=5)
         self.sent_codes = 0
         self.signed_in = False
 
@@ -27,6 +31,9 @@ class FakeTelethon:
 
     async def send_code_request(self, phone):
         self.sent_codes += 1
+        return tl_types.auth.SentCode(
+            phone_code_hash="hash", type=self.code_type, timeout=60
+        )
 
     async def sign_in(self, *args, **kwargs):
         if self.bad_codes > 0:
@@ -69,3 +76,13 @@ def test_three_bad_codes_gives_friendly_error(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt="": "1111")
     with pytest.raises(TelegramDriveError, match="Login code was rejected 3 times"):
         asyncio.run(client._login_interactive())
+
+
+def test_login_tells_user_where_code_was_sent(tmp_path, monkeypatch, capsys):
+    fake = FakeTelethon(code_type=tl_types.auth.SentCodeTypeSms(length=5))
+    client = _client(tmp_path, fake, allow_login=True)
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "12345")
+    asyncio.run(client._login_interactive())
+    out = capsys.readouterr().out
+    assert "SMS" in out
+    assert "5-digit code" in out
