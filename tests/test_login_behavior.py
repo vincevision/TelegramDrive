@@ -56,7 +56,7 @@ def _client(tmp_path, fake, allow_login=False):
 
 def test_connect_without_login_raises_clear_error(tmp_path):
     client = _client(tmp_path, FakeTelethon(authorized=False))
-    with pytest.raises(TelegramDriveError, match="`telegramdrive login` first"):
+    with pytest.raises(TelegramDriveError, match="login --qr"):
         asyncio.run(client._ensure_authorized())
 
 
@@ -179,3 +179,74 @@ def test_doctor_reports_problems_without_crashing(tmp_path, monkeypatch, capsys)
     assert "[FAIL] api_id + api_hash set" in out
     assert "[FAIL] phone in international format" in out
     assert "problem(s) found" in out
+
+
+def test_connect_with_skip_auth_check_does_not_raise(tmp_path):
+    fake = FakeTelethon(authorized=False)
+    client = _client(tmp_path, fake)
+    client.skip_auth_check = True
+
+    async def fake_open():
+        client._client = fake
+
+    client._open = fake_open
+    asyncio.run(client.connect())  # must not raise for `login --qr`
+    assert client._client is fake
+
+
+def test_login_qr_path_does_not_require_existing_login(tmp_path, monkeypatch, capsys):
+    from telegramdrive import cli
+
+    calls = {}
+
+    class FakeClient:
+        def __init__(self, cfg, store, allow_interactive_login=False, skip_auth_check=False):
+            calls["skip_auth_check"] = skip_auth_check
+            calls["allow_interactive_login"] = allow_interactive_login
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def login_qr(self):
+            calls["qr"] = True
+
+        async def ensure_backup_chat(self):
+            return type("C", (), {"title": "TelegramDrive Backup", "id": 1})()
+
+        async def rebuild_index(self):
+            return 0
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("api_id: 1\napi_hash: hash\nphone: '+254700000000'\n"
+                        f"session_file: {tmp_path / 's'}\ndb_path: {tmp_path / 'db'}\n"
+                        f"cache_dir: {tmp_path / 'c'}\n")
+    monkeypatch.setattr("telegramdrive.telegram_client.TelegramClient", FakeClient)
+    args = type("A", (), {"config": str(cfg_file), "qr": True})()
+    assert cli.cmd_login(args) == 0
+    assert calls["qr"] is True
+    assert calls["skip_auth_check"] is True
+    assert "Backup chat" in capsys.readouterr().out
+
+
+def test_write_qr_png_is_a_valid_png(tmp_path):
+    import struct
+    import zlib
+
+    import qrcode
+
+    from telegramdrive.utils import write_qr_png
+
+    q = qrcode.QRCode(border=0)
+    q.add_data("tg://login?token=abc")
+    q.make(fit=True)
+    path = write_qr_png(q.modules, tmp_path / "qr.png", scale=4, border=4)
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", data[16:24])
+    assert width == height == (len(q.modules) + 8) * 4
+    start = data.index(b"IDAT") + 4
+    length = struct.unpack(">I", data[start - 8:start - 4])[0]
+    assert len(zlib.decompress(data[start:start + length])) == height * (1 + width)

@@ -53,7 +53,8 @@ class TelegramDriveError(RuntimeError):
 
 class TelegramClient:
     def __init__(self, cfg: Config, store: MetadataStore, progress=None,
-                 allow_interactive_login: bool = False):
+                 allow_interactive_login: bool = False,
+                 skip_auth_check: bool = False):
         if not cfg.is_configured:
             raise TelegramDriveError(
                 "api_id/api_hash not set. Run `telegramdrive init` and fill in "
@@ -64,6 +65,8 @@ class TelegramClient:
         self.store = store
         self.progress = progress  # callable(done, total) or None
         self.allow_interactive_login = allow_interactive_login
+        # Set when the caller is about to log in itself (e.g. `login --qr`).
+        self.skip_auth_check = skip_auth_check
         self._client: _TelethonClient | None = None
         self._chat = None  # resolved backup chat entity
 
@@ -77,7 +80,8 @@ class TelegramClient:
 
     async def connect(self) -> None:
         await self._open()
-        await self._ensure_authorized()
+        if not self.skip_auth_check:
+            await self._ensure_authorized()
 
     async def _ensure_authorized(self) -> None:
         assert self._client is not None
@@ -85,8 +89,9 @@ class TelegramClient:
             return
         if not self.allow_interactive_login:
             raise TelegramDriveError(
-                "Not logged in to Telegram yet. Run `telegramdrive login` first, "
-                "then enter the 5-digit code Telegram sends to your Telegram app."
+                "Not logged in to Telegram yet.\n"
+                "Fix it in one step:  telegramdrive login --qr\n"
+                "  (prints a QR code — scan it with the Telegram app on your phone)"
             )
         await self._login_interactive()
 
@@ -165,13 +170,15 @@ class TelegramClient:
                 except Exception:  # terminal can't render blocks
                     pass
                 try:
-                    from qrcode.image.pure import PyPNGImage
+                    from .utils import write_qr_png
 
-                    q.make_image(image_factory=PyPNGImage).save(png_path)
+                    write_qr_png(q.modules, png_path)
                     print(f"If the blocks look garbled, open the image instead: {png_path}")
-                except Exception:
+                except Exception:  # never block login on the fallback
                     print(f"QR link: {qr.url}")
             except ImportError:
+                print("The `qrcode` package is missing in this environment. "
+                      "Re-run: bash scripts/install.sh --skip-system-deps")
                 print(f"QR link: {qr.url}")
             print("Waiting for approval in Telegram (Ctrl+C to cancel)...")
             try:

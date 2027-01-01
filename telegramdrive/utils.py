@@ -143,3 +143,38 @@ def wait_until_stable(path: Path, stable_seconds: float = 1.5, timeout: float = 
             return True
         time.sleep(0.2)
     return False
+
+
+def write_qr_png(modules: list[list[int]], path: str | Path, scale: int = 8,
+                 border: int = 4) -> Path:
+    """Write a QR matrix to a grayscale PNG using only the stdlib.
+
+    `modules` is a list of rows of 0/1 (1 = dark), e.g. ``qrcode.QRCode.modules``
+    after ``make()``. Returns the file path written.
+    """
+    import struct
+    import zlib
+
+    n = len(modules)
+    side = (n + 2 * border) * scale
+    raw = bytearray()
+    for y in range(side):
+        raw.append(0)  # filter type 0 (None)
+        my = y // scale - border
+        for x in range(side):
+            mx = x // scale - border
+            dark = 0 <= my < n and 0 <= mx < n and modules[my][mx]
+            raw.append(0 if dark else 255)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+           + chunk(b"IEND", b""))
+    out = Path(expand(path))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(png)
+    return out

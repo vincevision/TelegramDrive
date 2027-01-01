@@ -147,7 +147,9 @@ def cmd_login(args) -> int:
     async def _run():
         from .telegram_client import TelegramClient
 
-        async with TelegramClient(cfg, store, allow_interactive_login=not args.qr) as client:
+        async with TelegramClient(
+            cfg, store, allow_interactive_login=not args.qr, skip_auth_check=args.qr
+        ) as client:
             if args.qr:
                 await client.login_qr()
             chat = await client.ensure_backup_chat()
@@ -482,6 +484,14 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
+    except Exception as exc:  # noqa: BLE001 - user-facing CLI, no tracebacks
+        from .telegram_client import TelegramDriveError
+
+        if isinstance(exc, TelegramDriveError):
+            print(f"\nError: {exc}", file=sys.stderr)
+            print("Run `telegramdrive doctor` for a full diagnosis.", file=sys.stderr)
+            return 1
+        raise
 
 
 if __name__ == "__main__":
