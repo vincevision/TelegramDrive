@@ -205,7 +205,7 @@ class TelegramClient:
             if art:
                 print(art)
             elif png_ready:
-                print(f"Your terminal is too narrow for a scannable QR, so scan the")
+                print("Your terminal is too narrow for a scannable QR, so scan the")
                 print(f"image file instead: {png_path}")
             else:
                 print("Could not render a QR code here. Install the dependency with:")

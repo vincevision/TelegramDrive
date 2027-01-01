@@ -15,9 +15,31 @@ if (-not $py) {
 & $py.Source -m pip install --upgrade pip
 & $py.Source -m pip install -e . winfspy
 
+# Start-menu shortcut so the control panel opens without a terminal.
+try {
+    $scriptsDir = & $py.Source -c "import os,sysconfig;print(os.path.join(sysconfig.get_path('scripts'),'telegramdrive.exe'))"
+    if (Test-Path $scriptsDir) {
+        $programs = [Environment]::GetFolderPath('Programs')
+        $lnk = Join-Path $programs 'TelegramDrive.lnk'
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($lnk)
+        $shortcut.TargetPath = $scriptsDir
+        $shortcut.Arguments = 'gui'
+        $shortcut.IconLocation = $scriptsDir
+        $shortcut.Description = 'TelegramDrive control panel'
+        $shortcut.Save()
+        Write-Host "    Added TelegramDrive to the Start menu." -ForegroundColor Green
+    }
+} catch {
+    Write-Host "    (could not create the Start-menu shortcut: $_)"
+}
+
 Write-Host ""
-Write-Host "==> Done. Next steps:" -ForegroundColor Green
+Write-Host "==> Done. Easiest: open 'TelegramDrive' from the Start menu," -ForegroundColor Green
+Write-Host "    then Settings -> paste api_id/api_hash -> Sign in -> Mount drive."
+Write-Host ""
+Write-Host "From a terminal:"
 Write-Host "    telegramdrive init"
-Write-Host "    telegramdrive login"
+Write-Host "    telegramdrive login --qr"
 Write-Host "    telegramdrive mount --mode mirror"
-Write-Host "    # with WinFsp installed:  telegramdrive mount --mode winfsp"
+Write-Host "    telegramdrive autostart on"

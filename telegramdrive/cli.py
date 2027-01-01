@@ -9,7 +9,9 @@
     telegramdrive list          list files in the drive
     telegramdrive delete ...    delete a file from the drive + Telegram
     telegramdrive status        show config, index stats, mount info
-    telegramdrive gui           open the small desktop GUI
+    telegramdrive gui           open the desktop control panel
+    telegramdrive desktop       add an app-menu shortcut
+    telegramdrive autostart on  start automatically at login
 """
 
 from __future__ import annotations
@@ -399,7 +401,7 @@ def cmd_doctor(args) -> int:
     # 5. FUSE readiness
     fusepy_ok = True
     try:
-        import fuse  # noqa: F401
+        import fuse  # noqa: F401  # availability probe
     except Exception:
         fusepy_ok = False
     line(fusepy_ok, "fusepy installed", "use `--mode mirror` if you skip FUSE")
@@ -429,9 +431,60 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_gui(args) -> int:
-    from .gui import run_gui
+    try:
+        import tkinter  # noqa: F401  # availability probe
+    except ImportError:
+        print("The desktop panel needs tkinter, which is not installed.", file=sys.stderr)
+        print("Install it with:  sudo apt install python3-tk", file=sys.stderr)
+        print("(or keep using the terminal: telegramdrive mount)", file=sys.stderr)
+        return 1
+    try:
+        from .gui import run_gui
 
-    run_gui(load_config(args.config))
+        run_gui(load_config(args.config))
+    except Exception as exc:  # noqa: BLE001 - e.g. no display available
+        if "display" in str(exc).lower() or "DISPLAY" in str(exc):
+            print(f"Could not open a window ({exc}).", file=sys.stderr)
+            print("Use the terminal instead: telegramdrive mount", file=sys.stderr)
+            return 1
+        raise
+    return 0
+
+
+def cmd_desktop(args) -> int:
+    """Add (or remove) the app-menu shortcut so it runs without a terminal."""
+    from . import desktop
+
+    if args.remove:
+        removed = desktop.remove_shortcut()
+        print("Removed: " + ", ".join(str(p) for p in removed) if removed
+              else "Nothing to remove.")
+        return 0
+    files = desktop.install_shortcut()
+    print("Added the TelegramDrive shortcut to your applications menu:")
+    for path in files:
+        print(f"  {path}")
+    print("Search for 'TelegramDrive' in your menu (or run: telegramdrive gui).")
+    return 0
+
+
+def cmd_autostart(args) -> int:
+    """Open TelegramDrive automatically when you log in."""
+    from . import desktop
+
+    if args.action == "on":
+        path = desktop.enable_autostart(args.mode)
+        print(f"Autostart enabled ({args.mode} mode): {path}")
+        print("Disable it any time with: telegramdrive autostart off")
+        return 0
+    if args.action == "off":
+        removed = desktop.disable_autostart()
+        print("Autostart disabled." if removed else "Autostart was not enabled.")
+        return 0
+    mode = desktop.autostart_mode()
+    print(f"Autostart: {mode or 'off'}")
+    print(f"Shortcut:  {desktop.shortcut_path()} "
+          f"({'exists' if desktop.shortcut_path().exists() else 'missing'})")
     return 0
 
 
@@ -474,8 +527,17 @@ def build_parser() -> argparse.ArgumentParser:
     dele.add_argument("remote")
 
     sub.add_parser("status", help="show configuration and drive stats")
-    sub.add_parser("gui", help="open the desktop GUI")
+    sub.add_parser("gui", help="open the desktop control panel (no terminal needed)")
     sub.add_parser("doctor", help="diagnose login and mount problems")
+
+    de = sub.add_parser("desktop", help="add/remove the app-menu shortcut")
+    de.add_argument("--remove", action="store_true", help="remove the shortcut")
+
+    au = sub.add_parser("autostart", help="start TelegramDrive at login")
+    au.add_argument("action", nargs="?", choices=["on", "off", "status"],
+                    default="status")
+    au.add_argument("--mode", choices=["gui", "mount"], default="gui",
+                    help="gui = open the panel at login (default), mount = mount silently")
     return p
 
 
@@ -486,7 +548,8 @@ def main(argv: list[str] | None = None) -> int:
         "init": cmd_init, "login": cmd_login, "logout": cmd_logout, "mount": cmd_mount,
         "sync": cmd_sync, "upload": cmd_upload, "download": cmd_download,
         "list": cmd_list, "delete": cmd_delete, "status": cmd_status,
-        "gui": cmd_gui, "doctor": cmd_doctor,
+        "gui": cmd_gui, "doctor": cmd_doctor, "desktop": cmd_desktop,
+        "autostart": cmd_autostart,
     }
     try:
         return handlers[args.command](args)

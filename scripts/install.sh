@@ -48,7 +48,7 @@ if [ "$SKIP_SYS" -eq 0 ]; then
       done
       return 1
     }
-    PKGS=(python3 python3-pip python3-venv)
+    PKGS=(python3 python3-pip python3-venv python3-tk)
     for candidate in fuse3 fuse; do
       if apt_pick "$candidate"; then PKGS+=("$candidate"); break; fi
     done
@@ -123,6 +123,17 @@ if [ ! -e /dev/fuse ]; then
 fi
 
 "$VENV/bin/telegramdrive" --help >/dev/null
+
+# App-menu shortcut so the drive can be used without a terminal.
+if "$VENV/bin/python" -c 'import tkinter' >/dev/null 2>&1; then
+  "$VENV/bin/telegramdrive" desktop >/dev/null 2>&1 &&
+    echo "    Added 'TelegramDrive' to your applications menu."
+else
+  echo "NOTE: tkinter is missing, so the desktop panel is unavailable."
+  echo "      Install it with: sudo apt install python3-tk"
+  echo "      (the terminal commands keep working either way)"
+fi
+
 echo
 echo "==> Done! Verified: OK"
 echo
@@ -131,8 +142,11 @@ if [ -f "$RC" ] && grep -qF "$PATH_LINE" "$RC"; then
 fi
 echo
 echo "==> Next steps:"
-echo "    telegramdrive init"
-echo "    # edit ~/.telegramdrive/config.yaml with your api_id/api_hash/phone"
-echo "    telegramdrive login"
-echo "    telegramdrive mount            # FUSE virtual drive at ~/TelegramDrive"
-echo "    # or, without FUSE:  telegramdrive mount --mode mirror"
+echo "    Easiest: open 'TelegramDrive' from your applications menu"
+echo "             (Settings -> paste api_id/api_hash -> Sign in -> Mount drive)"
+echo
+echo "    From a terminal:"
+echo "    telegramdrive init            # only if you have no config yet"
+echo "    telegramdrive login --qr      # scan the QR with your phone"
+echo "    telegramdrive mount           # FUSE drive at ~/TelegramDrive"
+echo "    telegramdrive autostart on    # start it every time you log in"

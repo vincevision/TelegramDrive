@@ -26,13 +26,25 @@ python3 -m venv "$VENV"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/telegramdrive" "$HOME/.local/bin/telegramdrive"
 
+"$VENV/bin/telegramdrive" desktop >/dev/null 2>&1 && \
+  echo "    Added TelegramDrive to your applications menu."
+
+# PATH for future shells
+RC="$HOME/.zshrc"
+PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
+if [ -f "$RC" ] && ! grep -qF "$PATH_LINE" "$RC"; then
+  printf '\n# Added by TelegramDrive installer\n%s\n' "$PATH_LINE" >> "$RC"
+fi
+
 echo
-echo "==> Done. If 'telegramdrive' is not found, run:"
-echo "      export PATH=\"\$HOME/.local/bin:\$PATH\"   (add to ~/.zshrc for good)"
+echo "==> Done. If 'telegramdrive' is not found, run:  source ~/.zshrc"
 echo
 echo "==> Next steps:"
-echo "    telegramdrive init"
-echo "    # edit ~/.telegramdrive/config.yaml with your api_id/api_hash/phone"
-echo "    telegramdrive login"
-echo "    telegramdrive mount            # virtual drive at ~/TelegramDrive"
-echo "    # or, without macFUSE:  telegramdrive mount --mode mirror"
+echo "    Easiest: open 'TelegramDrive' from Launchpad/Applications"
+echo "             (Settings -> paste api_id/api_hash -> Sign in -> Mount drive)"
+echo
+echo "    From a terminal:"
+echo "    telegramdrive init            # only if you have no config yet"
+echo "    telegramdrive login --qr      # scan the QR with your phone"
+echo "    telegramdrive mount           # virtual drive at ~/TelegramDrive"
+echo "    telegramdrive autostart on    # start it every time you log in"

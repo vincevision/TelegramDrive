@@ -5,6 +5,8 @@
 | `api_id/api_hash not set` | Run `telegramdrive init`, edit `~/.telegramdrive/config.yaml`, set `api_id`, `api_hash`, `phone`. Get credentials at https://my.telegram.org/apps |
 | Login code never arrives / `PhoneCodeInvalidError` | Telegram may be sending codes by SMS and they never arrive. Run `telegramdrive login --qr` and scan the QR with an already-logged-in Telegram app (Settings → Devices → Link Device) — no code needed. Also check the phone format (`+254…`). |
 | `E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'` | A previous apt install was interrupted. Run `sudo dpkg --configure -a`, then re-run `bash scripts/install.sh`. |
+| No window appears when opening the panel | tkinter is missing: `sudo apt install python3-tk`, then run `telegramdrive gui`. If you have no desktop session at all, use `telegramdrive mount --mode mirror`. |
+| No TelegramDrive icon in the applications menu | Run `telegramdrive desktop` (adds `~/.local/share/applications/telegramdrive.desktop`). Some menus cache entries — log out/in or run `update-desktop-database`. |
 | `login --qr` exits without showing a QR | Update first: `cd ~/gitty/TelegramDrive && git pull && bash scripts/install.sh --skip-system-deps`. Then `telegramdrive login --qr`; it also saves a scannable image at `~/.telegramdrive/login-qr.png`. |
 | Anything else / not sure what's broken | `telegramdrive doctor` — checks config, phone format, network to Telegram, clock skew, login state, FUSE/libfuse and `/dev/fuse`, and prints the exact fix. |
 | `telegramdrive: command not found` | The installer puts the CLI in `~/.local/bin`. Open a new terminal or run `source ~/.bashrc` / `source ~/.zshrc`; or call `~/.telegramdrive/venv/bin/telegramdrive` directly. |

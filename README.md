@@ -73,6 +73,13 @@ cd TelegramDrive
 > Manual install (any OS): `pip install -e .` — add `"fusepy>=3.0.1"` on
 > Linux/macOS for the virtual mount, or `winfspy` on Windows.
 
+### Or skip the terminal entirely
+
+The Linux installer adds a **TelegramDrive** icon to your applications menu.
+Open it, click **Settings…** to paste `api_id`/`api_hash`/phone, **Sign in…**
+and scan the QR with your phone, then **Mount drive**. See
+[docs/DESKTOP.md](docs/DESKTOP.md) for details (including "Start at login").
+
 ### 3. Configure & log in
 
 ```bash
