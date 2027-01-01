@@ -22,6 +22,7 @@ from pathlib import Path
 
 from telethon import TelegramClient as _TelethonClient
 from telethon.errors import (
+    ApiIdInvalidError,
     FloodWaitError,
     PhoneCodeInvalidError,
     SessionPasswordNeededError,
@@ -152,39 +153,63 @@ class TelegramClient:
         """Log in by displaying a QR code to scan with an already-logged-in
         Telegram app — no SMS or login code required."""
         assert self._client is not None
-        for attempt in range(3):
-            qr = await self._client.qr_login()
-            print()
-            print("Open Telegram on your phone → Settings → Devices → Link Device")
-            print("(or 'Scan QR code'), then scan this QR code:")
-            print()
-            png_path = self.cfg.session_path.parent / "login-qr.png"
+        png_path = self.cfg.session_path.parent / "login-qr.png"
+        for attempt in range(5):
+            try:
+                qr = await self._client.qr_login()
+            except ApiIdInvalidError:
+                raise TelegramDriveError(
+                    "Telegram rejected your api_id/api_hash. Re-create the app at "
+                    "https://my.telegram.org/apps and update ~/.telegramdrive/config.yaml."
+                ) from None
+
+            art = None
+            png_ready = False
             try:
                 import qrcode
 
-                q = qrcode.QRCode(border=2)
+                q = qrcode.QRCode(border=0)
                 q.add_data(qr.url)
                 q.make(fit=True)
-                try:
-                    print(q.get_ascii(invert=True))
-                except Exception:  # terminal can't render blocks
-                    pass
-                try:
-                    from .utils import write_qr_png
+                from .utils import qr_ascii, write_qr_png
 
-                    write_qr_png(q.modules, png_path)
-                    print(f"If the blocks look garbled, open the image instead: {png_path}")
-                except Exception:  # never block login on the fallback
-                    print(f"QR link: {qr.url}")
+                write_qr_png(q.modules, png_path)
+                png_ready = True
+                import shutil as _shutil
+
+                cols = _shutil.get_terminal_size((80, 24)).columns
+                needed = (len(q.modules) + 8) * 2
+                if cols >= needed:
+                    art = qr_ascii(q.modules)
             except ImportError:
-                print("The `qrcode` package is missing in this environment. "
-                      "Re-run: bash scripts/install.sh --skip-system-deps")
-                print(f"QR link: {qr.url}")
-            print("Waiting for approval in Telegram (Ctrl+C to cancel)...")
+                print("The `qrcode` package is missing. Re-run:")
+                print("  bash scripts/install.sh --skip-system-deps")
+            except Exception:  # noqa: BLE001 - never block login on rendering
+                pass
+
+            print()
+            print("=" * 70)
+            print("SCAN THIS with your phone:")
+            print("  Telegram → Settings → Devices → Link Desktop Device")
+            print("=" * 70)
+            if art:
+                print(art)
+            elif png_ready:
+                print(f"Your terminal is too narrow for a scannable QR, so scan the")
+                print(f"image file instead: {png_path}")
+            else:
+                print("Could not render a QR code here. Install the dependency with:")
+                print("  bash scripts/install.sh --skip-system-deps")
+            if art and png_ready:
+                print(f"Same code as an image file (fallback): {png_path}")
+            print("The code expires after ~60 seconds; a fresh one appears automatically.")
+            self._auto_open(png_path)
+            print("Waiting for your confirmation in Telegram (Ctrl+C to cancel)...")
+
             try:
                 user = await qr.wait()
             except asyncio.TimeoutError:
-                print("QR code expired — generating a new one...")
+                print(f"QR code expired (attempt {attempt + 1}/5) — here is a fresh one...")
                 continue
             except SessionPasswordNeededError:
                 pw = getpass.getpass("Two-step verification password: ")
@@ -192,7 +217,32 @@ class TelegramClient:
                 user = await self._client.get_me()
             log.info("Logged in to Telegram as %s", getattr(user, "phone", "") or "QR login")
             return
-        raise TelegramDriveError("QR login timed out 3 times — try `telegramdrive login --qr` again.")
+        raise TelegramDriveError(
+            "QR login timed out 5 times. Make sure the phone that scans it is logged in "
+            "to Telegram, then try `telegramdrive login --qr` again."
+        )
+
+    def _auto_open(self, path) -> None:
+        """Best-effort: open the QR image in the desktop viewer."""
+        import os
+        import shutil
+        import subprocess
+
+        if os.environ.get("TELEGRAMDRIVE_NO_OPEN"):
+            return
+        if not Path(path).exists():
+            return
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return
+        opener = shutil.which("xdg-open") or shutil.which("open")
+        if not opener:
+            return
+        try:
+            subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            print("Opened the QR image in your image viewer.")
+        except Exception:  # noqa: BLE001 - purely cosmetic
+            pass
 
     async def disconnect(self) -> None:
         if self._client:

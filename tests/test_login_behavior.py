@@ -119,8 +119,8 @@ def test_qr_login_prints_scannable_code(tmp_path, capsys):
     client = _client(tmp_path, fake, allow_login=False)
     asyncio.run(client.login_qr())
     out = capsys.readouterr().out
-    assert "Link Device" in out
-    assert "█" in out or "tg://login" in out
+    assert "Link Desktop Device" in out
+    assert "login-qr.png" in out
     assert fake.qr_calls == 1
 
 
@@ -250,3 +250,30 @@ def test_write_qr_png_is_a_valid_png(tmp_path):
     start = data.index(b"IDAT") + 4
     length = struct.unpack(">I", data[start - 8:start - 4])[0]
     assert len(zlib.decompress(data[start:start + length])) == height * (1 + width)
+
+
+def test_qr_falls_back_to_png_when_terminal_is_narrow(tmp_path, monkeypatch, capsys):
+    fake = FakeQRTelethon()
+    client = _client(tmp_path, fake, allow_login=False)
+    monkeypatch.setattr("shutil.get_terminal_size",
+                        lambda *a: type("T", (), {"columns": 60, "lines": 24})())
+    asyncio.run(client.login_qr())
+    out = capsys.readouterr().out
+    assert "too narrow for a scannable QR" in out
+    assert "login-qr.png" in out
+    assert "█" not in out
+
+
+def test_terminal_qr_lines_are_uniform_width():
+    """A QR that wraps is unscannable; every line must be the same width."""
+    import qrcode
+
+    from telegramdrive.utils import qr_ascii
+
+    q = qrcode.QRCode(border=0)
+    q.add_data("tg://login?token=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5")
+    q.make(fit=True)
+    lines = qr_ascii(q.modules).splitlines()
+    widths = {len(l) for l in lines}
+    assert widths == {(len(q.modules) + 8) * 2}
+    assert len(lines) == len(q.modules) + 8

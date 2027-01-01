@@ -178,3 +178,23 @@ def write_qr_png(modules: list[list[int]], path: str | Path, scale: int = 8,
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(png)
     return out
+
+
+def qr_ascii(modules: list[list[int]], border: int = 4) -> str:
+    """Render a QR matrix as text using two spaces per module.
+
+    Square modules scan far more reliably than half-block glyphs, and the
+    camera needs the full 4-module quiet zone to lock on.
+    """
+    n = len(modules)
+    blank = "  "
+    dark = "██"
+    lines = []
+    for _ in range(border):
+        lines.append(blank * (n + 2 * border))
+    for row in modules:
+        cells = [blank] * border + [dark if v else blank for v in row] + [blank] * border
+        lines.append("".join(cells))
+    for _ in range(border):
+        lines.append(blank * (n + 2 * border))
+    return "\n".join(lines)
