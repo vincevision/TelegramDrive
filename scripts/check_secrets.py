@@ -94,7 +94,9 @@ class Findings:
         self.items: list[tuple[str, str, str]] = []  # (where, what, value)
 
     def add(self, where: str, what: str, value: str = "") -> None:
-        self.items.append((where, what, value))
+        item = (where, what, value)
+        if item not in self.items:
+            self.items.append(item)
 
     def __bool__(self) -> bool:
         return bool(self.items)
