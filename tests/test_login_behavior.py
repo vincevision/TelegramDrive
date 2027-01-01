@@ -366,7 +366,7 @@ def test_stale_backup_chat_id_self_heals(tmp_path):
     fake.iter_dialogs = iter_dialogs
 
     client = _client(tmp_path, fake)
-    client.cfg.backup_chat_id = "5937527829"  # bogus, as seen in the wild
+    client.cfg.backup_chat_id = "111222333"  # stale id shape seen in the wild
     chat = asyncio.run(client.ensure_backup_chat())
     assert chat.id == 999
     assert client.cfg.backup_chat_id == "999"
@@ -396,7 +396,7 @@ def test_resolved_user_entity_is_not_used_as_backup_chat(tmp_path):
     from telethon.tl import types
 
     fake = FakeChannelClient()
-    me = types.User(id=5937527829, first_name="Vincent", access_hash=1)
+    me = types.User(id=111222333, first_name="Alex", access_hash=1)
 
     async def get_entity(entity):
         if isinstance(entity, types.PeerChannel):
@@ -415,7 +415,7 @@ def test_resolved_user_entity_is_not_used_as_backup_chat(tmp_path):
 
     fake.iter_dialogs = iter_dialogs
     client = _client(tmp_path, fake)
-    client.cfg.backup_chat_id = "5937527829"
+    client.cfg.backup_chat_id = "111222333"
     chat = asyncio.run(client.ensure_backup_chat())
     # It skipped the user entity and created a real channel instead.
     assert getattr(chat, "title", None) == "TelegramDrive Backup"
