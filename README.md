@@ -184,11 +184,34 @@ recovery possible: on a new machine run `telegramdrive login` and the index is
 
 ---
 
+## 🔒 Keeping credentials out of the repo
+
+Your `api_id`, `api_hash`, phone number and session file belong in
+`~/.telegramdrive/config.yaml` — never in this repository. `.gitignore`
+already covers them, and two safety nets are included:
+
+```bash
+python3 scripts/check_secrets.py             # scan tracked files
+python3 scripts/check_secrets.py --history   # scan every commit ever
+bash scripts/install-hooks.sh                # block bad commits locally
+```
+
+A GitHub Action runs both scans (plus the test suite on Linux/macOS/Windows)
+on every push and pull request, so a leaked credential fails the build
+instead of sitting quietly in the repo.
+
+If you ever do commit one: remove it, **rotate the `api_hash`** at
+<https://my.telegram.org/apps>, and rotate the session by deleting
+`~/.telegramdrive/telegramdrive.session` and signing in again.
+
+---
+
 ## 🧪 Development
 
 ```bash
 pip install -e ".[dev]"
-pytest                     # 60+ tests, no Telegram account needed
+bash scripts/install-hooks.sh   # secret scan on every commit
+pytest                          # 70+ tests, no Telegram account needed
 python -m telegramdrive --help
 ```
 

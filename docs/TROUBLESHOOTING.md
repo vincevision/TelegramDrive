@@ -56,3 +56,15 @@ Your files in Telegram are untouched — the index rebuilds from captions.
   method (for example `'TelegramClient' object has no attribute 'create_channel'`),
   you are on an old build — `git pull && bash scripts/install.sh` picks up the
   fix that talks to the raw API instead of removed helpers.
+
+## Did I leak my credentials?
+
+```bash
+python3 scripts/check_secrets.py             # tracked files
+python3 scripts/check_secrets.py --history   # all commits
+```
+
+Both print `clean` when nothing sensitive is tracked. If something is found:
+remove it from the commit, rotate the `api_hash` at
+<https://my.telegram.org/apps>, and delete + re-create the session
+(`telegramdrive logout` then `telegramdrive login --qr`).

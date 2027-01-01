@@ -1,0 +1,57 @@
+name: secret-scan
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: No credentials in the repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # history scan needs every commit
+
+      - name: Check tracked files
+        run: python3 scripts/check_secrets.py
+
+      - name: Check the whole commit history
+        run: python3 scripts/check_secrets.py --history
+
+      - name: Helpful hint on failure
+        if: failure()
+        run: |
+          echo "::error::A real-looking Telegram credential was found."
+          echo "Remove it, rotate the api_hash at https://my.telegram.org/apps,"
+          echo "and keep live values in ~/.telegramdrive/config.yaml (gitignored)."
+
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.12"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run tests
+        run: python -m pytest -q
