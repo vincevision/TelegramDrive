@@ -147,7 +147,9 @@ def cmd_login(args) -> int:
     async def _run():
         from .telegram_client import TelegramClient
 
-        async with TelegramClient(cfg, store, allow_interactive_login=True) as client:
+        async with TelegramClient(cfg, store, allow_interactive_login=not args.qr) as client:
+            if args.qr:
+                await client.login_qr()
             chat = await client.ensure_backup_chat()
             save_config(cfg, args.config)
             n = await client.rebuild_index()
@@ -155,6 +157,32 @@ def cmd_login(args) -> int:
             print(f"Index rebuilt from Telegram: {n} file(s) found.")
 
     asyncio.run(_run())
+    return 0
+
+
+def cmd_logout(args) -> int:
+    """Forget this PC's Telegram login (and optionally the local index/cache)."""
+    import shutil
+
+    cfg = load_config(args.config)
+    removed = []
+    for path in (cfg.session_path, Path(str(cfg.session_path) + "-journal")):
+        if path.exists():
+            path.unlink()
+            removed.append(str(path))
+    if args.reset_index:
+        for path in (cfg.db_file, Path(str(cfg.db_file) + "-journal")):
+            if path.exists():
+                path.unlink()
+                removed.append(str(path))
+        if cfg.cache_path.exists():
+            shutil.rmtree(cfg.cache_path)
+            removed.append(str(cfg.cache_path))
+    if removed:
+        print("Removed: " + ", ".join(removed))
+    else:
+        print("Already logged out.")
+    print("Your files in Telegram are untouched. Run `telegramdrive login` to reconnect.")
     return 0
 
 
@@ -288,7 +316,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("init", help="create config and folders")
 
-    sub.add_parser("login", help="log in to Telegram and create/find the backup channel")
+    lg = sub.add_parser("login", help="log in to Telegram and create/find the backup channel")
+    lg.add_argument("--qr", action="store_true",
+                    help="log in by scanning a QR code with your Telegram app (no SMS code)")
+
+    lo = sub.add_parser("logout", help="forget the local login (--reset-index also clears index/cache)")
+    lo.add_argument("--reset-index", action="store_true")
 
     m = sub.add_parser("mount", help="mount the virtual drive")
     m.add_argument("--mode", choices=["auto", "fuse", "winfsp", "mirror"], default="auto")
@@ -322,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     handlers = {
-        "init": cmd_init, "login": cmd_login, "mount": cmd_mount,
+        "init": cmd_init, "login": cmd_login, "logout": cmd_logout, "mount": cmd_mount,
         "sync": cmd_sync, "upload": cmd_upload, "download": cmd_download,
         "list": cmd_list, "delete": cmd_delete, "status": cmd_status,
         "gui": cmd_gui,

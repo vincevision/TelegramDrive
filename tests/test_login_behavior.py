@@ -86,3 +86,71 @@ def test_login_tells_user_where_code_was_sent(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "SMS" in out
     assert "5-digit code" in out
+
+
+class FakeQR:
+    def __init__(self, url="tg://login?token=abc"):
+        self.url = url
+        self.waited = False
+
+    async def wait(self):
+        self.waited = True
+        return type("U", (), {"phone": "254700000000"})()
+
+
+class FakeQRTelethon(FakeTelethon):
+    def __init__(self, fail_times=0):
+        super().__init__(authorized=False)
+        self.fail_times = fail_times
+        self.qr_calls = 0
+
+    async def qr_login(self, ignored_ids=None):
+        self.qr_calls += 1
+        if self.qr_calls <= self.fail_times:
+            return type("QR", (), {"url": "tg://login?token=x", "wait": self._expire})()
+        return FakeQR()
+
+    async def _expire(self):
+        raise asyncio.TimeoutError
+
+
+def test_qr_login_prints_scannable_code(tmp_path, capsys):
+    fake = FakeQRTelethon()
+    client = _client(tmp_path, fake, allow_login=False)
+    asyncio.run(client.login_qr())
+    out = capsys.readouterr().out
+    assert "Link Device" in out
+    assert "█" in out or "tg://login" in out
+    assert fake.qr_calls == 1
+
+
+def test_qr_login_regenerates_after_expiry(tmp_path):
+    fake = FakeQRTelethon(fail_times=1)
+    client = _client(tmp_path, fake, allow_login=False)
+    asyncio.run(client.login_qr())
+    assert fake.qr_calls == 2
+
+
+def test_logout_removes_session_and_optionally_index(tmp_path):
+    from telegramdrive.cli import cmd_logout
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        "api_id: 1\napi_hash: hash\nphone: '+254700000000'\n"
+        f"session_file: {tmp_path / 'session'}\n"
+        f"db_path: {tmp_path / 'db.sqlite'}\n"
+        f"cache_dir: {tmp_path / 'cache'}\n"
+    )
+    (tmp_path / "session").write_text("x")
+    (tmp_path / "db.sqlite").write_text("x")
+    (tmp_path / "cache").mkdir()
+
+    args = type("A", (), {"config": str(cfg_file), "reset_index": False})()
+    assert cmd_logout(args) == 0
+    assert not (tmp_path / "session").exists()
+    assert (tmp_path / "db.sqlite").exists()
+
+    args.reset_index = True
+    assert cmd_logout(args) == 0
+    assert not (tmp_path / "db.sqlite").exists()
+    assert not (tmp_path / "cache").exists()

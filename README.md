@@ -78,7 +78,7 @@ cd TelegramDrive
 ```bash
 telegramdrive init
 # Edit ~/.telegramdrive/config.yaml and set api_id, api_hash, phone
-telegramdrive login
+telegramdrive login                         # or: telegramdrive login --qr (scan a QR code)
 ```
 
 On first login TelegramDrive creates a private channel called

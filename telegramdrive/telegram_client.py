@@ -112,6 +112,11 @@ class TelegramClient:
             else:
                 where = "your Telegram app or SMS"
             print(f"Telegram sent a {length}-digit code to {where}.")
+            if isinstance(sent.type, tl_types.auth.SentCodeTypeSms):
+                print(
+                    "  Not receiving SMS? Use `telegramdrive login --qr` to sign in "
+                    "by scanning a QR code with your Telegram app (no SMS needed)."
+                )
             code = input(f"Enter the {length}-digit code: ").strip()
             try:
                 await self._client.sign_in(phone, code)
@@ -133,6 +138,39 @@ class TelegramClient:
                 await self._client.sign_in(password=pw)
             break
         log.info("Logged in to Telegram as %s", phone)
+
+    async def login_qr(self) -> None:
+        """Log in by displaying a QR code to scan with an already-logged-in
+        Telegram app — no SMS or login code required."""
+        assert self._client is not None
+        for attempt in range(3):
+            qr = await self._client.qr_login()
+            print()
+            print("Open Telegram on your phone → Settings → Devices → Link Device")
+            print("(or 'Scan QR code'), then scan this QR code:")
+            print()
+            try:
+                import qrcode
+
+                q = qrcode.QRCode(border=2)
+                q.add_data(qr.url)
+                q.make(fit=True)
+                print(q.get_ascii(invert=True))
+            except ImportError:
+                print(f"  {qr.url}")
+            print("Waiting for approval in Telegram (Ctrl+C to cancel)...")
+            try:
+                user = await qr.wait()
+            except asyncio.TimeoutError:
+                print("QR code expired — generating a new one...")
+                continue
+            except SessionPasswordNeededError:
+                pw = getpass.getpass("Two-step verification password: ")
+                await self._client.sign_in(password=pw)
+                user = await self._client.get_me()
+            log.info("Logged in to Telegram as %s", getattr(user, "phone", "") or "QR login")
+            return
+        raise TelegramDriveError("QR login timed out 3 times — try `telegramdrive login --qr` again.")
 
     async def disconnect(self) -> None:
         if self._client:

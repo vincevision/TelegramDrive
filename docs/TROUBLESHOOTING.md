@@ -3,7 +3,7 @@
 | Symptom | Fix |
 |---|---|
 | `api_id/api_hash not set` | Run `telegramdrive init`, edit `~/.telegramdrive/config.yaml`, set `api_id`, `api_hash`, `phone`. Get credentials at https://my.telegram.org/apps |
-| Login code never arrives | Check the phone number format (`+254…`), and look in your Telegram app chats (not SMS). |
+| Login code never arrives / `PhoneCodeInvalidError` | Telegram may be sending codes by SMS and they never arrive. Run `telegramdrive login --qr` and scan the QR with an already-logged-in Telegram app (Settings → Devices → Link Device) — no code needed. Also check the phone format (`+254…`). |
 | `E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'` | A previous apt install was interrupted. Run `sudo dpkg --configure -a`, then re-run `bash scripts/install.sh`. |
 | `telegramdrive: command not found` | The installer puts the CLI in `~/.local/bin`. Open a new terminal or run `source ~/.bashrc` / `source ~/.zshrc`; or call `~/.telegramdrive/venv/bin/telegramdrive` directly. |
 | `Unable to find libfuse` / `libfuse.so.2: cannot open` | Install the FUSE 2 compatibility library: `sudo apt install libfuse2t64` (Debian 13/Kali 2026) or `libfuse2` (older), then `sudo modprobe fuse`. Or use `telegramdrive mount --mode mirror`. |
@@ -23,11 +23,24 @@
 - Enable debug: `PYTHONWARNINGS=default telegramdrive sync --watch` or set
   `logging` level in `telegramdrive/cli.py`.
 
-## Reset everything (nuclear option)
+## Reset everything
+
+Forget just the login (keeps config), then log in again — QR is the most reliable:
 
 ```bash
-rm -rf ~/.telegramdrive          # config, session, index, cache
-telegramdrive init && telegramdrive login
+telegramdrive logout                 # removes ~/.telegramdrive/telegramdrive.session
+telegramdrive login --qr             # scan with the Telegram app already on your phone
 ```
+
+Nuclear option (also wipes config + local index; the files in Telegram survive):
+
+```bash
+telegramdrive logout --reset-index   # session + index + cache
+rm -f ~/.telegramdrive/config.yaml   # only if you want to re-enter api_id/api_hash
+telegramdrive init && telegramdrive login --qr
+```
+
+If you must avoid `rm`, `telegramdrive logout --reset-index` already clears the
+session, index, and cache directories for you.
 
 Your files in Telegram are untouched — the index rebuilds from captions.
