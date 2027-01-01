@@ -339,3 +339,85 @@ def test_ensure_backup_chat_creates_and_saves_id(tmp_path):
     chat = asyncio.run(client.ensure_backup_chat())
     assert chat.id == 777
     assert client.cfg.backup_chat_id == "777"
+
+
+def test_stale_backup_chat_id_self_heals(tmp_path):
+    """A saved id that no longer resolves must not be fatal."""
+    from telethon.tl import types
+
+    fake = FakeChannelClient()
+
+    channel = types.Channel(id=999, title="TelegramDrive Backup", photo=None,
+                            date=None, creator=True, left=False, broadcast=True,
+                            megagroup=False, access_hash=1)
+
+    async def get_entity(entity):
+        if isinstance(entity, types.PeerChannel) and entity.channel_id == 999:
+            return channel
+        raise ValueError("Cannot find any entity corresponding to %r" % (entity,))
+
+    fake.get_entity = get_entity
+
+    def iter_dialogs():
+        async def gen():
+            yield type("D", (), {"entity": channel})()
+        return gen()
+
+    fake.iter_dialogs = iter_dialogs
+
+    client = _client(tmp_path, fake)
+    client.cfg.backup_chat_id = "5937527829"  # bogus, as seen in the wild
+    chat = asyncio.run(client.ensure_backup_chat())
+    assert chat.id == 999
+    assert client.cfg.backup_chat_id == "999"
+
+
+def test_resolve_chat_tries_peer_channel_forms(tmp_path):
+    from telethon.tl import types
+
+    fake = FakeTelethon(authorized=True)
+    seen = []
+
+    async def get_entity(entity):
+        seen.append(entity)
+        if isinstance(entity, types.PeerChannel) and entity.channel_id == 123:
+            return "channel-123"
+        raise ValueError("nope")
+
+    fake.get_entity = get_entity
+    client = _client(tmp_path, fake)
+    assert asyncio.run(client._resolve_chat("-100123")) == "channel-123"
+    assert types.PeerChannel(123) in seen
+    assert asyncio.run(client._resolve_chat("no-such-chat")) is None
+
+
+def test_resolved_user_entity_is_not_used_as_backup_chat(tmp_path):
+    """A bare id can resolve to your own account — that must be rejected."""
+    from telethon.tl import types
+
+    fake = FakeChannelClient()
+    me = types.User(id=5937527829, first_name="Vincent", access_hash=1)
+
+    async def get_entity(entity):
+        if isinstance(entity, types.PeerChannel):
+            raise ValueError("no such channel")
+        if isinstance(entity, int):
+            return me  # resolves to the user's own account
+        raise ValueError("nope")
+
+    fake.get_entity = get_entity
+
+    def iter_dialogs():
+        async def gen():
+            return
+            yield  # pragma: no cover
+        return gen()
+
+    fake.iter_dialogs = iter_dialogs
+    client = _client(tmp_path, fake)
+    client.cfg.backup_chat_id = "5937527829"
+    chat = asyncio.run(client.ensure_backup_chat())
+    # It skipped the user entity and created a real channel instead.
+    assert getattr(chat, "title", None) == "TelegramDrive Backup"
+    assert chat.id == 777
+    assert client.cfg.backup_chat_id == "777"

@@ -364,15 +364,18 @@ def cmd_doctor(args) -> int:
             sent = None
             if not authorized and phone:
                 sent = await client._client.send_code_request(phone)
-            return authorized, skew_s, me, sent
+            chat = None
+            if authorized and cfg.backup_chat_id:
+                chat = await client._resolve_chat(cfg.backup_chat_id)
+            return authorized, skew_s, me, sent, chat
         finally:
             await client._client.disconnect()
 
     try:
-        authorized, skew_s, me, sent = asyncio.run(_check())
+        authorized, skew_s, me, sent, chat = asyncio.run(_check())
     except Exception as exc:  # noqa: BLE001 - doctor must never crash
         line(False, "connect to Telegram with your api_id/api_hash", f"{type(exc).__name__}: {exc}")
-        authorized = me = sent = None
+        authorized = me = sent = chat = None
         skew_s = 0
     else:
         line(True, "connect to Telegram with your api_id/api_hash")
@@ -384,6 +387,10 @@ def cmd_doctor(args) -> int:
         if me is not None:
             print(f"         logged in as {me.first_name} (@{me.username or 'no username'}) "
                   f"{me.phone or ''}")
+        if authorized and cfg.backup_chat_id:
+            line(chat is not None, f"backup chat {cfg.backup_chat_id} resolves",
+                 "" if chat is not None else
+                 "stale id — `telegramdrive login` will find or recreate the channel")
         if sent is not None:
             kind = type(sent.type).__name__.replace("SentCodeType", "")
             length = getattr(sent.type, "length", "?")

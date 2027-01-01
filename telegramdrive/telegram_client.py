@@ -267,6 +267,37 @@ class TelegramClient:
         await self.disconnect()
 
     # -- backup chat ---------------------------------------------------
+    async def _resolve_chat(self, ref: str):
+        """Turn a stored id/@username into an entity, trying the usual forms.
+
+        Channel ids are ambiguous: configs may hold the raw id, the `-100…`
+        form shown in Telegram links, or a username. Never raises — returns
+        None when nothing matches.
+        """
+        assert self._client is not None
+        from telethon.tl import types
+
+        ref = str(ref).strip()
+        candidates: list = []
+        digits = ref.lstrip("-")
+        if digits.isdigit():
+            number = int(digits)
+            if ref.startswith("-100"):
+                candidates.append(types.PeerChannel(int(ref[4:])))
+            if ref.startswith("-"):
+                candidates.append(int(ref))
+            candidates.append(types.PeerChannel(number))
+            candidates.append(number)
+        else:
+            candidates.append(ref)
+
+        for candidate in candidates:
+            try:
+                return await self._client.get_entity(candidate)
+            except Exception:  # noqa: BLE001 - try the next shape
+                continue
+        return None
+
     async def ensure_backup_chat(self):
         """Resolve the backup chat, creating it if needed.
 
@@ -278,13 +309,18 @@ class TelegramClient:
             return self._chat
 
         if self.cfg.backup_chat_id:
-            try:
-                self._chat = await self._client.get_entity(self.cfg.backup_chat_id)
+            chat = await self._resolve_chat(self.cfg.backup_chat_id)
+            # A User entity (e.g. your own account) is never the backup store;
+            # only chats and channels have a title.
+            if chat is not None and getattr(chat, "title", None):
+                self._chat = chat
                 return self._chat
-            except Exception as exc:  # noqa: BLE001
-                raise TelegramDriveError(
-                    f"Could not open backup chat {self.cfg.backup_chat_id!r}: {exc}"
-                ) from exc
+            log.warning(
+                "Saved backup chat %r no longer exists or is not accessible — "
+                "searching your chats for %r instead.",
+                self.cfg.backup_chat_id, self.cfg.backup_chat_title,
+            )
+            self.cfg.backup_chat_id = ""
 
         # look for an existing channel we own with our title
         async for dialog in self._client.iter_dialogs():
