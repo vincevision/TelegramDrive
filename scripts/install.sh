@@ -1,22 +1,78 @@
 #!/usr/bin/env bash
-# TelegramDrive installer — Linux (Debian/Ubuntu, Fedora, Arch)
+# TelegramDrive installer — Linux (Debian/Ubuntu/Kali, Fedora, Arch)
+# Usage: bash scripts/install.sh [--skip-system-deps]
 set -euo pipefail
 
-echo "==> TelegramDrive installer (Linux)"
-echo "    Installing FUSE support + Python package..."
+SKIP_SYS=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-system-deps) SKIP_SYS=1 ;;
+    -h|--help)
+      echo "Usage: bash scripts/install.sh [--skip-system-deps]"
+      exit 0 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
-# System deps
-if command -v apt-get >/dev/null; then
-  sudo apt-get update -qq
-  sudo apt-get install -y fuse python3 python3-pip python3-venv
-elif command -v dnf >/dev/null; then
-  sudo dnf install -y fuse python3 python3-pip
-elif command -v pacman >/dev/null; then
-  sudo pacman -Sy --noconfirm fuse python python-pip
+echo "==> TelegramDrive installer (Linux)"
+
+# A prior interrupted apt/dpkg run blocks *all* new installs. Detect it up
+# front and give an actionable fix instead of failing with a cryptic apt error.
+if command -v dpkg >/dev/null 2>&1; then
+  if sudo dpkg --audit 2>/dev/null | grep -q . || \
+     find /var/lib/dpkg/updates -maxdepth 1 -type f ! -name '*.dummy' 2>/dev/null | grep -q .; then
+    echo >&2
+    echo "ERROR: This system's dpkg database is in an interrupted state." >&2
+    echo "       (A previous apt/package install did not finish — this is not TelegramDrive.)" >&2
+    echo >&2
+    echo "Fix it first, then re-run this installer:" >&2
+    echo "    sudo dpkg --configure -a" >&2
+    echo "    bash scripts/install.sh" >&2
+    exit 1
+  fi
 fi
 
-# Isolated venv (works on PEP 668 distros like Debian 12 / Ubuntu 24.04)
+if [ "$SKIP_SYS" -eq 0 ]; then
+  echo "    Installing FUSE support + Python package..."
+
+  if command -v apt-get >/dev/null 2>&1; then
+    # Debian / Ubuntu / Kali — pick package names that exist on this release.
+    # fusepy (FUSE 2 bindings) needs libfuse.so.2: on Debian 13/Kali 2026 that
+    # is libfuse2t64; older releases call it libfuse2.
+    apt_pick() {
+      for candidate in "$@"; do
+        if apt-cache show "$candidate" >/dev/null 2>&1; then
+          printf '%s' "$candidate"
+          return 0
+        fi
+      done
+      return 1
+    }
+    PKGS=(python3 python3-pip python3-venv)
+    for candidate in fuse3 fuse; do
+      if apt_pick "$candidate"; then PKGS+=("$candidate"); break; fi
+    done
+    for candidate in libfuse2t64 libfuse2 libfuse-dev; do
+      if apt_pick "$candidate"; then PKGS+=("$candidate"); break; fi
+    done
+    sudo apt-get update
+    sudo apt-get install -y "${PKGS[@]}"
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y fuse fuse-libs python3 python3-pip
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -Sy --noconfirm fuse2 python python-pip
+  else
+    echo "WARNING: Unsupported package manager; assuming Python + FUSE are installed." >&2
+  fi
+else
+  echo "    Skipping system dependencies (--skip-system-deps)."
+fi
+
+# Isolated venv: avoids PEP 668 'externally-managed-environment' errors and
+# recovers cleanly if the system Python was upgraded since the last install.
 VENV="$HOME/.telegramdrive/venv"
+echo "    Setting up Python environment at $VENV"
+rm -rf "$VENV"
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip -q
 "$VENV/bin/pip" install -e . "fusepy>=3.0.1"
@@ -24,11 +80,42 @@ python3 -m venv "$VENV"
 # Launcher on PATH
 mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/telegramdrive" "$HOME/.local/bin/telegramdrive"
+
+# Make ~/.local/bin persistent so the command works in new terminals too
+RC="${HOME}/.bashrc"
+case "${SHELL:-}" in
+  */zsh) RC="${HOME}/.zshrc" ;;
+  */fish) RC="${HOME}/.config/fish/config.fish" ;;
+esac
+PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
+case "$RC" in *fish) PATH_LINE='set -gx PATH $HOME/.local/bin $PATH' ;; esac
+case "$RC" in
+  *.bashrc|*.zshrc) [ -f "$RC" ] || touch "$RC" ;;
+esac
+if [ -f "$RC" ] && ! grep -qF "$PATH_LINE" "$RC"; then
+  printf '\n# TelegramDrive CLI\n%s\n' "$PATH_LINE" >> "$RC"
+  echo "    Added ~/.local/bin to PATH in $RC"
+fi
 export PATH="$HOME/.local/bin:$PATH"
 
+# Warn about missing FUSE runtime rather than failing silently at mount time
+if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+  echo >&2
+  echo "WARNING: libfuse.so.2 was not found. Virtual FUSE mounting may fail." >&2
+  echo "         Install it with: sudo apt install libfuse2t64  (or libfuse2)" >&2
+  echo "         Mirror mode works without it: telegramdrive mount --mode mirror" >&2
+fi
+if [ ! -e /dev/fuse ]; then
+  echo "WARNING: /dev/fuse missing — try: sudo modprobe fuse" >&2
+fi
+
+"$VENV/bin/telegramdrive" --help >/dev/null
 echo
-echo "==> Done. If 'telegramdrive' is not found, run:"
-echo "      export PATH=\"\$HOME/.local/bin:\$PATH\"   (add to ~/.bashrc for good)"
+echo "==> Done! Verified: OK"
+echo
+if [ -f "$RC" ] && grep -qF "$PATH_LINE" "$RC"; then
+  echo "If 'telegramdrive' is not found right now, run:  source $RC"
+fi
 echo
 echo "==> Next steps:"
 echo "    telegramdrive init"
@@ -36,6 +123,3 @@ echo "    # edit ~/.telegramdrive/config.yaml with your api_id/api_hash/phone"
 echo "    telegramdrive login"
 echo "    telegramdrive mount            # FUSE virtual drive at ~/TelegramDrive"
 echo "    # or, without FUSE:  telegramdrive mount --mode mirror"
-echo
-echo "    Tip: allow unprivileged FUSE mounts (one-time):"
-echo "      sudo modprobe fuse"
