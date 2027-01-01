@@ -1,0 +1,20 @@
+# TelegramDrive systemd user service (Linux)
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp scripts/telegramdrive.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now telegramdrive
+[Unit]
+Description=TelegramDrive sync daemon (auto-backup to Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/telegramdrive sync --watch
+Restart=on-failure
+RestartSec=5
+# Adjust if you installed into a venv instead:
+# ExecStart=%h/TelegramDrive/.venv/bin/telegramdrive sync --watch
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,145 @@
+"""Small shared helpers: hashing, sizes, paths, chunking."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import time
+from pathlib import Path, PurePosixPath
+
+CHUNK = 1024 * 1024  # 1 MiB read chunks
+
+
+def sha256_of_file(path: str | Path, chunk_size: int = CHUNK) -> str:
+    """Return the SHA-256 hex digest of a file (streamed, low memory)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            block = f.read(chunk_size)
+            if not block:
+                break
+            h.update(block)
+    return h.hexdigest()
+
+
+def human_size(n: int | float) -> str:
+    """1024 -> '1.0 KB', 1536 -> '1.5 KB', etc."""
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1024 or unit == "TB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def guess_mime(name: str) -> str:
+    mime, _ = mimetypes.guess_type(name)
+    return mime or "application/octet-stream"
+
+
+def expand(path: str | Path) -> Path:
+    return Path(os.path.expandvars(os.path.expanduser(str(path))))
+
+
+def normalize_remote(path: str) -> str:
+    """Normalise a remote (in-drive) path to '/a/b.txt' posix form."""
+    p = PurePosixPath("/" + str(path).lstrip("/"))
+    # PurePosixPath collapses '.' and duplicate slashes; keep root as '/'
+    s = str(p)
+    return s if s.startswith("/") else "/" + s
+
+
+def remote_parent(path: str) -> str:
+    parent = PurePosixPath(normalize_remote(path)).parent
+    return str(parent) if str(parent) != "." else "/"
+
+
+def remote_name(path: str) -> str:
+    return PurePosixPath(normalize_remote(path)).name
+
+
+def caption_for(path: str, sha256: str, size: int, mtime: float) -> str:
+    """JSON caption stored on every Telegram message so the drive can be
+    rebuilt from Telegram alone (disaster recovery / new PC)."""
+    return json.dumps(
+        {
+            "td": 1,
+            "path": normalize_remote(path),
+            "sha256": sha256,
+            "size": int(size),
+            "mtime": float(mtime),
+            "ts": time.time(),
+        },
+        separators=(",", ":"),
+    )
+
+
+def parse_caption(text: str | None) -> dict | None:
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or data.get("td") != 1 or "path" not in data:
+        return None
+    return data
+
+
+def split_parts(size: int, chunk_mb: int) -> int:
+    """How many Telegram messages a file of `size` bytes needs."""
+    limit = max(1, int(chunk_mb)) * 1024 * 1024
+    if size <= 0:
+        return 1
+    return (size + limit - 1) // limit
+
+
+def write_part(source: Path, dest: Path, part_index: int, chunk_mb: int) -> Path:
+    """Write one chunk of `source` to `dest` (used for >2GB files)."""
+    limit = max(1, int(chunk_mb)) * 1024 * 1024
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(source, "rb") as src, open(dest, "wb") as out:
+        src.seek(part_index * limit)
+        remaining = limit
+        while remaining > 0:
+            block = src.read(min(CHUNK, remaining))
+            if not block:
+                break
+            out.write(block)
+            remaining -= len(block)
+    return dest
+
+
+def join_parts(parts: list[Path], dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "wb") as out:
+        for part in parts:
+            with open(part, "rb") as f:
+                while True:
+                    block = f.read(CHUNK)
+                    if not block:
+                        break
+                    out.write(block)
+    return dest
+
+
+def wait_until_stable(path: Path, stable_seconds: float = 1.5, timeout: float = 30.0) -> bool:
+    """Wait until file size stops changing (copy/save finished)."""
+    deadline = time.time() + timeout
+    last_size = -1
+    last_change = time.time()
+    while time.time() < deadline:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return False
+        now = time.time()
+        if size != last_size:
+            last_size = size
+            last_change = now
+        elif now - last_change >= stable_seconds:
+            return True
+        time.sleep(0.2)
+    return False
