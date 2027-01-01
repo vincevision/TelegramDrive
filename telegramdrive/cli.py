@@ -150,8 +150,10 @@ def cmd_login(args) -> int:
         async with TelegramClient(
             cfg, store, allow_interactive_login=not args.qr, skip_auth_check=args.qr
         ) as client:
-            if args.qr:
+            if args.qr and not await client.is_authorized():
                 await client.login_qr()
+            elif await client.is_authorized():
+                print("Already logged in — reusing the saved session.")
             chat = await client.ensure_backup_chat()
             save_config(cfg, args.config)
             n = await client.rebuild_index()

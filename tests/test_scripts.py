@@ -21,3 +21,11 @@ def test_launchd_plist_valid():
     with open(ROOT / "scripts" / "com.telegramdrive.plist", "rb") as f:
         plist = plistlib.load(f)
     assert plist["Label"] == "com.telegramdrive"
+
+
+def test_installer_detects_libfuse_portably():
+    """libfuse check must not depend on `ldconfig` being on PATH."""
+    text = Path("scripts/install.sh").read_text()
+    assert "have_libfuse2()" in text
+    assert 'ctypes.CDLL("libfuse.so.2")' in text
+    assert "/sbin/ldconfig" in text

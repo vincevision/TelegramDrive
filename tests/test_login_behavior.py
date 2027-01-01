@@ -210,6 +210,9 @@ def test_login_qr_path_does_not_require_existing_login(tmp_path, monkeypatch, ca
         async def __aexit__(self, *exc):
             return False
 
+        async def is_authorized(self):
+            return False
+
         async def login_qr(self):
             calls["qr"] = True
 
@@ -277,3 +280,62 @@ def test_terminal_qr_lines_are_uniform_width():
     widths = {len(l) for l in lines}
     assert widths == {(len(q.modules) + 8) * 2}
     assert len(lines) == len(q.modules) + 8
+
+
+class FakeChannelClient(FakeTelethon):
+    """Mimics Telethon 1.46: no high-level create_channel helper."""
+
+    def __init__(self, updates_chats=True):
+        super().__init__(authorized=True)
+        self.updates_chats = updates_chats
+        self.requests = []
+
+    async def __call__(self, request):
+        self.requests.append(request)
+        from telethon.tl import types
+
+        channel = types.Channel(
+            id=777, title="TelegramDrive Backup", photo=None,
+            date=None, creator=True, left=False, broadcast=True,
+            megagroup=False, access_hash=1,
+        )
+        if self.updates_chats:
+            return types.Updates(chats=[channel], users=[], updates=[], date=0, seq=0)
+        return types.Updates(chats=[], users=[], updates=[], date=0, seq=0)
+
+    async def get_entity(self, entity):
+        return entity
+
+
+def test_creates_backup_channel_via_raw_api(tmp_path):
+    fake = FakeChannelClient()
+    client = _client(tmp_path, fake)
+    chat = asyncio.run(client._create_backup_channel("TelegramDrive Backup"))
+    assert chat.id == 777
+    assert type(fake.requests[0]).__name__ == "CreateChannelRequest"
+    assert fake.requests[0].title == "TelegramDrive Backup"
+    assert fake.requests[0].megagroup is False
+
+
+def test_channel_creation_error_is_actionable(tmp_path):
+    fake = FakeChannelClient(updates_chats=False)
+    client = _client(tmp_path, fake)
+    with pytest.raises(TelegramDriveError, match="backup_chat_id"):
+        asyncio.run(client._create_backup_channel("TelegramDrive Backup"))
+
+
+def test_ensure_backup_chat_creates_and_saves_id(tmp_path):
+    fake = FakeChannelClient()
+    fake.dialogs = []
+
+    def iter_dialogs():
+        async def gen():
+            for d in fake.dialogs:
+                yield d
+        return gen()
+
+    fake.iter_dialogs = iter_dialogs
+    client = _client(tmp_path, fake)
+    chat = asyncio.run(client.ensure_backup_chat())
+    assert chat.id == 777
+    assert client.cfg.backup_chat_id == "777"

@@ -98,8 +98,21 @@ if [ -f "$RC" ] && ! grep -qF "$PATH_LINE" "$RC"; then
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
-# Warn about missing FUSE runtime rather than failing silently at mount time
-if ! ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+# Warn about missing FUSE runtime rather than failing silently at mount time.
+# Detection is deliberately tolerant: `ldconfig` is not always on a user's PATH
+# and some systems only ship the versioned file under /usr/lib/<triplet>.
+have_libfuse2() {
+  for ldconfig_bin in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+    if command -v "$ldconfig_bin" >/dev/null 2>&1; then
+      "$ldconfig_bin" -p 2>/dev/null | grep -q 'libfuse\.so\.2' && return 0
+      break
+    fi
+  done
+  "$VENV/bin/python" -c 'import ctypes; ctypes.CDLL("libfuse.so.2")' >/dev/null 2>&1 && return 0
+  find /usr/lib /lib /usr/local/lib -maxdepth 3 -name 'libfuse.so.2*' 2>/dev/null | grep -q . && return 0
+  return 1
+}
+if ! have_libfuse2; then
   echo >&2
   echo "WARNING: libfuse.so.2 was not found. Virtual FUSE mounting may fail." >&2
   echo "         Install it with: sudo apt install libfuse2t64  (or libfuse2)" >&2

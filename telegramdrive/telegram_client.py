@@ -84,6 +84,16 @@ class TelegramClient:
         if not self.skip_auth_check:
             await self._ensure_authorized()
 
+    async def is_authorized(self) -> bool:
+        """True if the saved session is already logged in (no prompt)."""
+        if self._client is None:
+            await self._open()
+        assert self._client is not None
+        try:
+            return bool(await self._client.is_user_authorized())
+        except Exception:  # noqa: BLE001 - treat any failure as "not logged in"
+            return False
+
     async def _ensure_authorized(self) -> None:
         assert self._client is not None
         if await self._client.is_user_authorized():
@@ -284,28 +294,60 @@ class TelegramClient:
                 return self._chat
 
         # create a new private channel — this is your 'backup folder'
-        result = await self._client.create_channel(
-            title=self.cfg.backup_chat_title,
-            about="TelegramDrive automatic backup. Do not delete.",
-            megagroup=False,
-        )
-        # create_channel normally returns the Channel, but handle Updates too
-        if hasattr(result, "chats"):
-            self._chat = next(
-                (c for c in result.chats if getattr(c, "title", None) == self.cfg.backup_chat_title),
-                None,
-            )
-        else:
-            self._chat = result
-        if self._chat is None or not hasattr(self._chat, "id"):
-            raise TelegramDriveError("Could not determine the created backup channel")
-        try:
-            self._chat = await self._client.get_entity(self._chat.id)
-        except Exception:  # noqa: BLE001
-            pass
+        self._chat = await self._create_backup_channel(self.cfg.backup_chat_title)
         self.cfg.backup_chat_id = str(self._chat.id)
         log.info("Created backup channel %s (id=%s)", self.cfg.backup_chat_title, self._chat.id)
         return self._chat
+
+    async def _create_backup_channel(self, title: str):
+        """Create a private channel over the raw API.
+
+        Newer Telethon releases dropped the `create_channel` helper, so use
+        `channels.CreateChannelRequest` directly. Falls back to the helper if
+        it happens to exist.
+        """
+        assert self._client is not None
+        about = "TelegramDrive automatic backup. Do not delete."
+        result = None
+        if hasattr(self._client, "create_channel"):
+            result = await self._client.create_channel(
+                title=title, about=about, megagroup=False
+            )
+        if result is None:
+            from telethon.tl import functions
+
+            result = await self._client(
+                functions.channels.CreateChannelRequest(
+                    title=title, about=about, megagroup=False
+                )
+            )
+
+        channel = None
+        for chat in getattr(result, "chats", None) or []:
+            if getattr(chat, "title", None) == title:
+                channel = chat
+                break
+        if channel is None and getattr(result, "chats", None):
+            channel = result.chats[0]
+        if channel is None and not hasattr(result, "id"):
+            # Updates object carrying only channel_id — resolve it
+            from telethon.tl import types
+
+            for update in getattr(result, "updates", None) or []:
+                channel_id = getattr(update, "channel_id", None)
+                if channel_id:
+                    channel = types.PeerChannel(channel_id)
+                    break
+        if channel is None:
+            raise TelegramDriveError(
+                "Telegram created the backup channel but did not return it. "
+                "Open Telegram, find 'TelegramDrive Backup', and set "
+                "`backup_chat_id` in ~/.telegramdrive/config.yaml."
+            )
+        try:
+            return await self._client.get_entity(channel)
+        except Exception:  # noqa: BLE001 - the raw object is still usable
+            return channel
 
     # -- helpers -------------------------------------------------------
     async def _send_with_flood_retry(self, coro_factory):

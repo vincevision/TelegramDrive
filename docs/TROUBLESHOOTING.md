@@ -46,3 +46,11 @@ If you must avoid `rm`, `telegramdrive logout --reset-index` already clears the
 session, index, and cache directories for you.
 
 Your files in Telegram are untouched — the index rebuilds from captions.
+
+## Version notes
+
+- TelegramDrive needs Telethon >= 1.36 but works with current releases (tested
+  against 1.46). If you see an `AttributeError` mentioning a missing Telethon
+  method (for example `'TelegramClient' object has no attribute 'create_channel'`),
+  you are on an old build — `git pull && bash scripts/install.sh` picks up the
+  fix that talks to the raw API instead of removed helpers.
