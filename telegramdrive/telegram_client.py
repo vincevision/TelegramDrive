@@ -21,7 +21,11 @@ import tempfile
 from pathlib import Path
 
 from telethon import TelegramClient as _TelethonClient
-from telethon.errors import FloodWaitError, SessionPasswordNeededError
+from telethon.errors import (
+    FloodWaitError,
+    PhoneCodeInvalidError,
+    SessionPasswordNeededError,
+)
 
 from .config import Config
 from .metadata import FileRecord, MetadataStore
@@ -47,7 +51,8 @@ class TelegramDriveError(RuntimeError):
 
 
 class TelegramClient:
-    def __init__(self, cfg: Config, store: MetadataStore, progress=None):
+    def __init__(self, cfg: Config, store: MetadataStore, progress=None,
+                 allow_interactive_login: bool = False):
         if not cfg.is_configured:
             raise TelegramDriveError(
                 "api_id/api_hash not set. Run `telegramdrive init` and fill in "
@@ -57,6 +62,7 @@ class TelegramClient:
         self.cfg = cfg
         self.store = store
         self.progress = progress  # callable(done, total) or None
+        self.allow_interactive_login = allow_interactive_login
         self._client: _TelethonClient | None = None
         self._chat = None  # resolved backup chat entity
 
@@ -66,20 +72,48 @@ class TelegramClient:
             str(self.cfg.session_path), self.cfg.api_id, self.cfg.api_hash
         )
         await self._client.connect()
-        if not await self._client.is_user_authorized():
-            await self._login_interactive()
+        await self._ensure_authorized()
+
+    async def _ensure_authorized(self) -> None:
+        assert self._client is not None
+        if await self._client.is_user_authorized():
+            return
+        if not self.allow_interactive_login:
+            raise TelegramDriveError(
+                "Not logged in to Telegram yet. Run `telegramdrive login` first, "
+                "then enter the 5-digit code Telegram sends to your Telegram app."
+            )
+        await self._login_interactive()
 
     async def _login_interactive(self) -> None:
         assert self._client is not None
         phone = self.cfg.phone or input("Telegram phone (e.g. +254700000000): ").strip()
         self.cfg.phone = phone
-        await self._client.send_code_request(phone)
-        code = input("Login code sent to Telegram (check your chats): ").strip()
-        try:
-            await self._client.sign_in(phone, code)
-        except SessionPasswordNeededError:
-            pw = getpass.getpass("Two-step verification password: ")
-            await self._client.sign_in(password=pw)
+        for attempt in range(3):
+            await self._client.send_code_request(phone)
+            code = input(
+                "Enter the 5-digit code from your Telegram app (check the "
+                "'Telegram login code' chat, not SMS): "
+            ).strip()
+            try:
+                await self._client.sign_in(phone, code)
+            except PhoneCodeInvalidError:
+                remaining = 2 - attempt
+                if remaining:
+                    print(
+                        f"Invalid code. Telegram sends a 5-digit code inside the "
+                        f"Telegram app (not SMS). A fresh code has been sent — "
+                        f"{remaining} attempt(s) left."
+                    )
+                    continue
+                raise TelegramDriveError(
+                    "Login code was rejected 3 times. Run `telegramdrive login` "
+                    "again and copy the latest 5-digit code from the Telegram app."
+                ) from None
+            except SessionPasswordNeededError:
+                pw = getpass.getpass("Two-step verification password: ")
+                await self._client.sign_in(password=pw)
+            break
         log.info("Logged in to Telegram as %s", phone)
 
     async def disconnect(self) -> None:

@@ -147,7 +147,7 @@ def cmd_login(args) -> int:
     async def _run():
         from .telegram_client import TelegramClient
 
-        async with TelegramClient(cfg, store) as client:
+        async with TelegramClient(cfg, store, allow_interactive_login=True) as client:
             chat = await client.ensure_backup_chat()
             save_config(cfg, args.config)
             n = await client.rebuild_index()
