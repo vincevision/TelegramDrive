@@ -1,156 +1,141 @@
 # TelegramDrive ☁️
 
-**A cloud drive on your PC, backed by Telegram.**
+**Your own cloud drive, backed by Telegram — free, unlimited-ish, and already
+in your pocket.**
 
-TelegramDrive mounts a virtual drive on your computer — Linux, macOS, or
-Windows. Anything you save, copy, or drop into that drive is **automatically
-backed up to your Telegram account**, in a private backup channel you can
-open in the Telegram app on any device. No subscription, no third-party
-cloud, no storage limits beyond Telegram's own.
+Install it, open the app from your menu, scan a QR code with your phone, and
+you get a real drive on your computer (`~/TelegramDrive`). Everything you save
+there is backed up to a **private channel inside your own Telegram account** —
+so your files show up on every device where you use Telegram, with no
+subscription, no third-party cloud and no extra account to create.
 
 ```
-  You drop a file into the drive on your PC
-                │
-                ▼
-   ┌─────────────────────────┐
-   │  ~/TelegramDrive        │  ← virtual drive (FUSE / WinFsp)
-   │  (or mirror folder)     │
-   └───────────┬─────────────┘
-               │  auto-upload on save
+  You drop a file into the drive
+              │
+              ▼
+  ┌──────────────────────────┐
+  │  ~/TelegramDrive         │  ← real drive (FUSE / WinFsp / mirror)
+  │  drag, save, edit        │
+  └────────────┬─────────────┘
+               │  automatic upload
                ▼
-   ┌─────────────────────────┐
-   │  Telegram               │
-   │  📁 TelegramDrive Backup│  ← private channel in your Telegram app
-   └─────────────────────────┘
+  ┌──────────────────────────┐
+  │  Telegram app            │
+  │  📁 TelegramDrive Backup │  ← private channel, only you can see it
+  └──────────────────────────┘
 ```
 
 ---
 
-## ✨ Features
+## ✨ Why it's nice
 
-- 🖥️ **Virtual drive on your PC** — appears as a normal folder (Linux/macOS)
-  or drive letter (Windows). Browse, edit, and save files in it like any
-  other folder.
-- 🔄 **Automatic backup** — files you add/edit/delete in the drive sync to
-  Telegram within seconds. No manual upload button needed.
-- 📱 **Backup folder in Telegram** — everything lives in a private
-  *"TelegramDrive Backup"* channel, visible in the Telegram app on your
-  phone, tablet, or desktop.
-- 🌍 **All operating systems** — Linux, macOS, and Windows. Plus a
-  driver-free **mirror mode** that works everywhere with zero setup.
-- 📦 **Big files** — up to ~2 GB per file (4 GB with Telegram Premium);
-  larger files are split automatically and reassembled on download.
-- 🔍 **Instant listing** — a local SQLite index means `ls` is fast and
-  works offline; it rebuilds itself from Telegram if lost.
-- 🔐 **Your account, your data** — you log in as *yourself* (Telethon /
-  MTProto), not a bot. Files are stored in your own private channel.
-- 🖱️ **Optional GUI** — a small desktop control panel (`telegramdrive gui`).
-- ⚙️ **Runs in the background** — systemd (Linux), launchd (macOS), or
-  Task Scheduler (Windows) units included.
+- 🖱️ **No terminal needed** — a proper desktop app with a menu icon. Setup,
+  sign-in (QR code), mounting and unmounting all happen in one window.
+- 🔄 **Automatic backup** — save a file in the drive and it's in Telegram
+  seconds later. Delete it and it's gone from Telegram too.
+- 📱 **See your files in Telegram** — open the **TelegramDrive Backup**
+  channel on your phone: photos preview, documents download, nothing to
+  install.
+- 🌍 **Linux, macOS, Windows** — FUSE, macFUSE, WinFsp, plus a driver-free
+  **mirror mode** that works anywhere.
+- 📦 **Huge files welcome** — free accounts allow ~2 GB per message, Premium
+  ~4 GB. Bigger files are split automatically (SHA-256 verified) and stitched
+  back together transparently.
+- ⚡ **Instant listings, offline** — a local SQLite index keeps browsing fast.
+  Lose it? It rebuilds itself from Telegram.
+- 🔐 **Your account, your data** — you sign in as *yourself*, not a bot, and
+  files live in your own private channel.
+- 🩺 **Self-diagnosing** — `telegramdrive doctor` checks login, network,
+  clock skew and FUSE in one shot.
 
 ---
 
-## 🚀 Quick start (5 minutes)
-
-### 1. Get free Telegram API credentials
-
-1. Go to <https://my.telegram.org/apps> and log in with your phone number.
-2. Create an app (any name/platform) — note the **`api_id`** and **`api_hash`**.
-
-### 2. Clone & install
+## 🚀 Install (one command)
 
 ```bash
 git clone https://github.com/vincevision/TelegramDrive.git
 cd TelegramDrive
 ```
 
-| OS | Install command |
+| OS | Command |
 |---|---|
-| **Linux** | `bash scripts/install.sh` |
+| **Linux** (Debian/Ubuntu/Kali/Fedora/Arch) | `bash scripts/install.sh` |
 | **macOS** | `bash scripts/install_macos.sh` |
 | **Windows** | `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` |
 
-> Manual install (any OS): `pip install -e .` — add `"fusepy>=3.0.1"` on
-> Linux/macOS for the virtual mount, or `winfspy` on Windows.
+The installer sets up Python + FUSE in an isolated environment, **adds a
+TelegramDrive icon to your applications menu, and opens the app when it
+finishes** — so you can see it worked without typing anything else.
 
-### Or skip the terminal entirely
-
-The Linux installer adds a **TelegramDrive** icon to your applications menu.
-Open it, click **Settings…** to paste `api_id`/`api_hash`/phone, **Sign in…**
-and scan the QR with your phone, then **Mount drive**. See
-[docs/DESKTOP.md](docs/DESKTOP.md) for details (including "Start at login").
-
-### 3. Configure & log in
+<details>
+<summary>Installer options and manual install</summary>
 
 ```bash
-telegramdrive init
-# Edit ~/.telegramdrive/config.yaml and set api_id, api_hash, phone
-telegramdrive login                         # or: telegramdrive login --qr (scan a QR code)
+bash scripts/install.sh --skip-system-deps   # don't touch apt/dnf/pacman
+bash scripts/install.sh --no-launch          # don't open the app at the end
 ```
 
-On first login TelegramDrive creates a private channel called
-**"TelegramDrive Backup"** in your Telegram account — that's your cloud
-storage. Open the Telegram app and you'll see it.
-
-### 4. Mount your drive 🎉
-
-```bash
-telegramdrive mount            # virtual drive at ~/TelegramDrive
-```
-
-Open `~/TelegramDrive` in your file manager, drop in a file — and watch it
-appear in your Telegram backup channel seconds later.
-
-> **Windows drive letter:** install [WinFsp](https://winfsp.dev/releases/)
-> first, then run `telegramdrive mount --mode winfsp --mountpoint T:` to get
-> a `T:` drive in Explorer.
-
-> **No FUSE/WinFsp?** Use mirror mode instead — same auto-backup, plain folder:
-> ```bash
-> telegramdrive mount --mode mirror   # drive = ~/TelegramDrive-mirror
-> ```
-
-### 5. (Optional) Run it at startup
-
-- **Linux:** `cp scripts/telegramdrive.service ~/.config/systemd/user/ && systemctl --user enable --now telegramdrive`
-- **macOS:** `cp scripts/com.telegramdrive.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/com.telegramdrive.plist`
-- **Windows:** Task Scheduler → *At log on* → `telegramdrive sync --watch`
-  (step-by-step in [docs/WINDOWS.md](docs/WINDOWS.md))
+Manual install on any OS: `pip install -e .` — add `"fusepy>=3.0.1"` on
+Linux/macOS for the virtual mount, or `winfspy` on Windows.
+</details>
 
 ---
 
-## 📖 Usage
+## 🖥️ First run — three clicks
+
+Open **TelegramDrive** from your applications menu (it's already open if you
+just ran the installer):
+
+| Step | What happens |
+|---|---|
+| **1. Settings…** | Paste your `api_id`, `api_hash` and phone number. Get them free at <https://my.telegram.org/apps> → *API development tools* (the dialog links there and opens automatically on first launch). |
+| **2. Sign in…** | A QR code appears **in the window**. On your phone: Telegram → **Settings → Devices → Link Desktop Device** → scan. That's the whole login. |
+| **3. Mount drive** | The button turns into **Unmount**. Use **Open drive folder** to browse `~/TelegramDrive`. |
+
+Anything you copy into that folder is uploaded to the private
+**TelegramDrive Backup** channel. Tick **Start at login** and the panel opens
+automatically from then on.
+
+> Prefer the terminal? `telegramdrive init` → `telegramdrive login --qr` →
+> `telegramdrive mount`. Same thing, no window.
+
+### Everyday use
+
+- Drag files into `~/TelegramDrive` — they upload as you save.
+- In Telegram, open **TelegramDrive Backup**: your files are there, with the
+  same names, previewable and downloadable.
+- The panel's list shows what's in the drive; **Upload file…** and
+  **Download selected…** work even without mounting.
+- Full walkthrough: [docs/DESKTOP.md](docs/DESKTOP.md)
+
+---
+
+## 📖 Command line (optional)
 
 ```bash
-telegramdrive init                          # create config + folders
-telegramdrive login                         # log in, create/find backup channel
-telegramdrive mount                         # mount virtual drive (auto mode)
-telegramdrive mount --mode mirror           # driver-free mirror folder mode
+telegramdrive gui                           # desktop control panel
+telegramdrive mount                         # mount the drive (auto mode)
+telegramdrive mount --mode mirror           # driver-free mirror folder
 telegramdrive sync                          # one-shot sync of the mirror folder
 telegramdrive sync --watch                  # keep syncing in the background
-telegramdrive sync --from-telegram          # download everything from Telegram
+telegramdrive sync --from-telegram          # pull everything down from Telegram
 telegramdrive upload ./photo.jpg            # upload a file now
 telegramdrive upload ./docs /backups        # upload a folder to /backups
-telegramdrive download /docs/report.pdf     # download a file from the drive
-telegramdrive list /docs                    # list files in the drive
+telegramdrive download /docs/report.pdf     # download a file
+telegramdrive list                          # list files in the drive
 telegramdrive delete /old.txt               # delete from drive + Telegram
 telegramdrive status                        # config, stats, mount info
-telegramdrive gui                           # desktop GUI
+telegramdrive doctor                        # diagnose login/mount problems
+telegramdrive login --qr                    # sign in by scanning a QR code
+telegramdrive logout --reset-index          # forget this PC's login/index
+telegramdrive desktop                       # add the applications-menu icon
+telegramdrive autostart on                  # start with your desktop session
+telegramdrive autostart on --mode mount     # mount silently at login
 ```
 
-Configuration lives in `~/.telegramdrive/config.yaml` (see
-[config.example.yaml](config.example.yaml)). Every setting can also be set
-via environment variables, e.g. `TELEGRAMDRIVE_API_ID=1234567`.
-
----
-
-## 🖥️ Per-OS guides
-
-- [Linux](docs/LINUX.md) — FUSE mount, systemd autostart
-- [macOS](docs/MACOS.md) — macFUSE mount, launchd autostart
-- [Windows](docs/WINDOWS.md) — mirror mode + WinFsp drive letter, Task Scheduler
-- [Architecture](docs/ARCHITECTURE.md) — how it all fits together
-- [Troubleshooting](docs/TROUBLESHOOTING.md) — common problems & fixes
+Config lives at `~/.telegramdrive/config.yaml` (see
+[config.example.yaml](config.example.yaml)); every setting has an environment
+variable too, e.g. `TELEGRAMDRIVE_API_ID=1234567`.
 
 ---
 
@@ -158,32 +143,44 @@ via environment variables, e.g. `TELEGRAMDRIVE_API_ID=1234567`.
 
 | Piece | What it does |
 |---|---|
-| **Telegram client** (`telegramdrive/telegram_client.py`) | Telethon (MTProto) — logs in as you, uploads/downloads to your private backup channel, handles flood-waits and >2 GB splitting. |
-| **Virtual FS** (`telegramdrive/fuse_fs.py`) | FUSE (Linux/macOS) / WinFsp (Windows) adapters over a pure-Python core. Reads download + cache; writes upload on close. |
+| **Telegram client** (`telegramdrive/telegram_client.py`) | Telethon (MTProto) — signs in as you, uploads/downloads to your private channel, splits >2 GB files, honours flood-waits. |
+| **Virtual FS** (`telegramdrive/fuse_fs.py`) | FUSE (Linux/macOS), WinFsp (Windows) or mirror mode over one pure-Python core. Reads download + cache; writes upload on close. |
 | **Sync engine** (`telegramdrive/sync_engine.py`) | Watches the mirror folder (watchdog) and pushes creates/edits/deletes to Telegram. |
-| **Local index** (`telegramdrive/metadata.py`) | SQLite DB of every file (path, size, SHA-256, Telegram message id) for instant listings. |
+| **Local index** (`telegramdrive/metadata.py`) | SQLite DB of every file (path, size, SHA-256, message id) for instant, offline listings. |
+| **Desktop app** (`telegramdrive/gui.py`, `desktop.py`) | tkinter control panel, applications-menu entry, autostart. |
 
-Every uploaded file carries a tiny JSON caption (`path`, `sha256`, `size`)
-inside Telegram — so the entire drive can be **rebuilt from Telegram alone**
-on a new PC with `telegramdrive login` + `telegramdrive sync --from-telegram`.
-Telegram is the backup; your local database is just a cache.
+Every uploaded message carries a small JSON caption (`path`, `sha256`, `size`,
+`mtime`) plus a readable first line. That caption is what makes disaster
+recovery possible: on a new machine run `telegramdrive login` and the index is
+**rebuilt from Telegram alone**.
 
 ---
 
-## ⚠️ Limits & notes
+## ⚠️ Good to know
 
-- **File size:** ~2 GB per message on free accounts, ~4 GB with Telegram
-  Premium. Files over `chunk_size_mb` (default 1900 MB) are split into
-  parts automatically.
-- **Rate limits:** Telegram may temporarily throttle heavy uploads
-  ("flood wait") — TelegramDrive waits and retries automatically.
-- **Security:** your `api_hash` and session file live in
-  `~/.telegramdrive/` (config is saved with `0600` permissions). Never
-  commit them — they're in `.gitignore`. Treat the session file like a
-  password.
-- **Privacy:** files are stored in a *private* channel only you can see.
-  Telegram's standard cloud encryption applies (same as your chats).
-- This is a community project, not affiliated with Telegram.
+- **File names:** Telegram shows the exact name you gave the file; very long
+  names are shortened *in Telegram's own message bubble* (tap the file to see
+  the full name). Names are sent explicitly, including for large split files.
+- **Size limits:** ~2 GB per message (4 GB with Premium). Files over
+  `chunk_size_mb` (default 1900) are split and reassembled with SHA-256
+  verification.
+- **Rate limits:** heavy uploads can trigger Telegram "flood waits";
+  TelegramDrive pauses and retries automatically.
+- **Security:** `api_hash` and the session file live in `~/.telegramdrive/`
+  (config is `0600`). Never commit or share them — treat the session file like
+  a password.
+- **Privacy:** files sit in a *private* channel only you can see, protected by
+  Telegram's standard cloud encryption (same as your chats). No third party is
+  involved.
+- Community project, not affiliated with Telegram.
+
+---
+
+## 🖥️ Per-OS guides
+
+- [Linux](docs/LINUX.md) · [macOS](docs/MACOS.md) · [Windows](docs/WINDOWS.md)
+- [Desktop app without a terminal](docs/DESKTOP.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ---
 
@@ -191,20 +188,21 @@ Telegram is the backup; your local database is just a cache.
 
 ```bash
 pip install -e ".[dev]"
-pytest                      # run the test suite
+pytest                     # 60+ tests, no Telegram account needed
 python -m telegramdrive --help
 ```
 
-Tests cover the utils, SQLite index, config loading, the VirtualFS core,
-and the sync engine (with a fake Telegram client — no account needed).
+The suite covers utilities, the SQLite index, config, the VirtualFS core, the
+sync engine, login flows, the desktop app (with a stub tkinter) and the
+installers — all against fakes, so it runs offline.
 
 ---
 
 ## 🗺️ Roadmap
 
-- [ ] Two-way sync (detect changes made in Telegram from other devices)
+- [ ] Two-way sync (pick up changes made in Telegram from other devices)
 - [ ] End-to-end encryption option (age / cryptography)
-- [ ] System tray icon + notifications
+- [ ] Tray icon with live upload progress
 - [ ] Selective sync / `.telegramdriveignore`
 - [ ] Share links via Telegram
 
@@ -212,5 +210,5 @@ and the sync engine (with a fake Telegram client — no account needed).
 
 ## 📄 License
 
-MIT — see [LICENSE](LICENSE). Made with ❤️ for people who want their files
-backed up by the cloud they already use every day: Telegram.
+MIT — see [LICENSE](LICENSE). Made with ❤️ for people who'd rather use the
+cloud they already have open all day: Telegram.

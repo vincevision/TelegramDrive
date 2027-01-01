@@ -45,3 +45,30 @@ def test_split_parts():
     assert split_parts(100, 1900) == 1
     assert split_parts(3 * 1024 * 1024, 1) == 3
     assert split_parts(0, 1900) == 1
+
+
+def test_caption_has_readable_header_and_still_parses():
+    from telegramdrive.utils import caption_for, parse_caption
+
+    caption = caption_for("/Photos/WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg",
+                          "abc123", 102577, 1798818716.13)
+    lines = caption.splitlines()
+    assert lines[0] == "/Photos/WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"
+    assert lines[1].startswith("{")
+    meta = parse_caption(caption)
+    assert meta["path"] == "/Photos/WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"
+    assert meta["sha256"] == "abc123"
+
+
+def test_old_plain_json_captions_still_parse():
+    from telegramdrive.utils import parse_caption
+
+    assert parse_caption('{"td":1,"path":"/old.txt","size":1}')["path"] == "/old.txt"
+
+
+def test_safe_filename_cleans_dangerous_characters():
+    from telegramdrive.utils import safe_filename
+
+    assert safe_filename("  a/b\\c\x00 (1).jpeg ") == "a_b_c (1).jpeg"
+    assert safe_filename("") == "file"
+    assert safe_filename("  ...  ") == "file"

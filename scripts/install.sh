@@ -4,11 +4,15 @@
 set -euo pipefail
 
 SKIP_SYS=0
+NO_LAUNCH=0
 for arg in "$@"; do
   case "$arg" in
     --skip-system-deps) SKIP_SYS=1 ;;
+    --no-launch) NO_LAUNCH=1 ;;
     -h|--help)
-      echo "Usage: bash scripts/install.sh [--skip-system-deps]"
+      echo "Usage: bash scripts/install.sh [--skip-system-deps] [--no-launch]"
+      echo "  --skip-system-deps  do not apt/dnf/pacman install anything"
+      echo "  --no-launch         do not open the app when the install finishes"
       exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -150,3 +154,15 @@ echo "    telegramdrive init            # only if you have no config yet"
 echo "    telegramdrive login --qr      # scan the QR with your phone"
 echo "    telegramdrive mount           # FUSE drive at ~/TelegramDrive"
 echo "    telegramdrive autostart on    # start it every time you log in"
+
+# Open the app right away so it is obvious the install worked.
+if [ "$NO_LAUNCH" -eq 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] \
+   && "$VENV/bin/python" -c 'import tkinter' >/dev/null 2>&1; then
+  echo
+  echo "==> Opening TelegramDrive…"
+  nohup "$VENV/bin/telegramdrive" gui >/dev/null 2>&1 &
+elif [ "$NO_LAUNCH" -eq 0 ]; then
+  echo
+  echo "==> No graphical session detected, so the app was not opened."
+  echo "    Log in and open 'TelegramDrive' from your applications menu."
+fi

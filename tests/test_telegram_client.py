@@ -80,3 +80,50 @@ def test_rebuild_index_clears_stale_entries(tmp_path):
     ))
     assert asyncio.run(client.rebuild_index()) == 0
     assert store.get("/gone.txt") is None
+
+
+def test_upload_sends_explicit_filename_attribute(tmp_path):
+    """Telegram must show the drive name, not our temp part file name."""
+    import asyncio
+
+    from telethon.tl import types as tl_types
+
+    from telegramdrive.config import Config
+    from telegramdrive.metadata import MetadataStore
+    from telegramdrive.telegram_client import TelegramClient
+
+    cfg = Config(api_id=1, api_hash="h", cache_dir=str(tmp_path / "c"),
+                 db_path=str(tmp_path / "db"), session_file=str(tmp_path / "s"))
+    store = MetadataStore(cfg.db_file)
+    client = TelegramClient(cfg, store)
+
+    sent = {}
+
+    class FakeMsg:
+        id = 11
+
+    class FakeTL:
+        async def send_file(self, chat, path, **kw):
+            sent.setdefault("attributes", kw.get("attributes"))
+            sent.setdefault("caption", kw.get("caption"))
+            return FakeMsg()
+
+    async def fake_chat():
+        return "chat"
+
+    async def fake_delete(msg_id):
+        return None
+
+    client._client = FakeTL()
+    client.ensure_backup_chat = fake_chat
+    client._delete_message = fake_delete
+
+    src = tmp_path / "WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"
+    src.write_bytes(b"x" * 1024)
+
+    asyncio.run(client.upload_file(str(src), "/WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"))
+
+    attrs = sent["attributes"]
+    names = [a.file_name for a in attrs if isinstance(a, tl_types.DocumentAttributeFilename)]
+    assert names == ["WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"]
+    assert sent["caption"].splitlines()[0] == "/WhatsApp Image 2027-01-01 at 16.27.16 (4).jpeg"

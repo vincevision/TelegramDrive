@@ -86,6 +86,7 @@ class FakeWidget:
         return ""
 
     def after(self, ms, callback=None, *a):
+        self.kw.setdefault("_afters", []).append(callback)
         return "after-id"
 
     def mainloop(self):
@@ -298,3 +299,28 @@ def test_gui_signin_without_config_opens_settings(fake_tk, gui_cfg, monkeypatch,
     # It explained what to do and opened the settings dialog instead of crashing.
     assert fake_tk.calls["info"], "expected an explanatory dialog"
     assert any(w.kw.get("text") == "Save" for w in fake_tk.widgets)
+
+
+def test_first_run_opens_settings_automatically(fake_tk, gui_cfg, monkeypatch, tmp_path):
+    """A fresh install must not require hunting for the Settings button."""
+    from telegramdrive import gui
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    gui.run_gui(gui_cfg)  # no api_id/api_hash yet
+
+    root = fake_tk.widgets[0]
+    scheduled = [cb for cb in root.kw.get("_afters", []) if cb is not None]
+    assert any(getattr(cb, "__name__", "") == "do_settings" for cb in scheduled), \
+        "the setup dialog was not scheduled for first run"
+
+
+def test_settings_save_rejects_blank_credentials(fake_tk, gui_cfg, monkeypatch, tmp_path):
+    from telegramdrive import gui
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    gui.run_gui(gui_cfg)
+    settings = [b for b in _buttons(fake_tk.widgets) if b.kw["text"] == "Settings…"][0]
+    settings.command()
+    save = [b for b in _buttons(fake_tk.widgets) if b.kw["text"] == "Save"][-1]
+    save.command()  # entries are empty
+    assert fake_tk.calls["error"], "expected a validation error"

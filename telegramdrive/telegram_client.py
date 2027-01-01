@@ -39,6 +39,7 @@ from .utils import (
     parse_caption,
     remote_name,
     remote_parent,
+    safe_filename,
     sha256_of_file,
     split_parts,
     write_part,
@@ -427,6 +428,14 @@ class TelegramClient:
                 await self._delete_message(mid)
 
         parts = split_parts(size, self.cfg.chunk_size_mb)
+        # Send Telegram an explicit filename so the message shows the real
+        # name — derived from the *drive path*, not from any temp file we use
+        # to split a large upload.
+        from telethon.tl import types as tl_types
+
+        display_name = safe_filename(remote.rsplit("/", 1)[-1])
+        filename_attr = [tl_types.DocumentAttributeFilename(file_name=display_name)]
+
         msg_ids: list[int] = []
         tmpdir = Path(tempfile.mkdtemp(prefix="td-upload-"))
         try:
@@ -440,8 +449,8 @@ class TelegramClient:
                     digest, size, mtime,
                 )
                 msg = await self._send_with_flood_retry(
-                    lambda p=part_path, c=caption: self._client.send_file(
-                        chat, p, caption=c, force_document=True,
+                    lambda p=part_path, c=caption, f=filename_attr: self._client.send_file(
+                        chat, p, caption=c, force_document=True, attributes=f,
                         progress_callback=lambda d, t: self._report(d, t),
                     )
                 )

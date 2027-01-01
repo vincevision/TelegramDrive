@@ -60,13 +60,19 @@ def remote_name(path: str) -> str:
     return PurePosixPath(normalize_remote(path)).name
 
 
-def caption_for(path: str, sha256: str, size: int, mtime: float) -> str:
-    """JSON caption stored on every Telegram message so the drive can be
-    rebuilt from Telegram alone (disaster recovery / new PC)."""
-    return json.dumps(
+def caption_for(path: str, sha256: str, size: int, mtime: float,
+                header: bool = True) -> str:
+    """Caption stored on every Telegram message.
+
+    The JSON line is what lets the index be rebuilt from Telegram alone
+    (disaster recovery / new PC). An optional readable first line makes the
+    backup channel human-friendly without breaking that.
+    """
+    remote = normalize_remote(path)
+    payload = json.dumps(
         {
             "td": 1,
-            "path": normalize_remote(path),
+            "path": remote,
             "sha256": sha256,
             "size": int(size),
             "mtime": float(mtime),
@@ -74,18 +80,47 @@ def caption_for(path: str, sha256: str, size: int, mtime: float) -> str:
         },
         separators=(",", ":"),
     )
+    if not header:
+        return payload
+    return f"{remote}\n{payload}"
 
 
 def parse_caption(text: str | None) -> dict | None:
+    """Read the metadata JSON out of a caption (tolerates extra header lines)."""
     if not text:
         return None
-    try:
-        data = json.loads(text)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(data, dict) or data.get("td") != 1 or "path" not in data:
-        return None
-    return data
+
+    candidates = [text.strip()]
+    candidates += [line.strip() for line in text.splitlines() if line.strip()]
+    if "{" in text:
+        start = text.find("{")
+        end = text.rfind("}")
+        if end > start:
+            candidates.append(text[start:end + 1])
+
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict) and data.get("td") == 1 and "path" in data:
+            return data
+    return None
+
+
+def safe_filename(name: str, fallback: str = "file") -> str:
+    """A filename Telegram will display cleanly.
+
+    Keeps the text readable (spaces, dots, brackets) but strips control
+    characters, path separators and surrounding whitespace, which are what
+    make Telegram show a mangled or truncated name.
+    """
+    cleaned = str(name).replace("\x00", "")
+    cleaned = cleaned.replace("/", "_").replace("\\", "_")
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable())
+    cleaned = " ".join(cleaned.split())
+    cleaned = cleaned.strip(" .")
+    return cleaned or fallback
 
 
 def split_parts(size: int, chunk_mb: int) -> int:

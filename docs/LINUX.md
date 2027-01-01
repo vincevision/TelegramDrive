@@ -90,3 +90,17 @@ shows a different path, update `ExecStart` in the copied unit.
 ```bash
 telegramdrive mount --mode mirror   # ~/TelegramDrive-mirror, watched + synced
 ```
+
+## After installing
+
+The installer adds a **TelegramDrive** entry to your applications menu and
+opens the app when it finishes (`--no-launch` skips that). From the window:
+
+1. **Settings…** — paste `api_id`/`api_hash` from
+   <https://my.telegram.org/apps> plus your phone number.
+2. **Sign in…** — scan the QR code with your phone
+   (Telegram → Settings → Devices → Link Desktop Device).
+3. **Mount drive** — your drive appears at `~/TelegramDrive`.
+
+Tick **Start at login** to have the panel open automatically. See
+[docs/DESKTOP.md](DESKTOP.md) for the full walkthrough.

@@ -48,3 +48,12 @@ def test_macos_installer_installs_shortcut_and_path():
     text = Path("scripts/install_macos.sh").read_text()
     assert "telegramdrive\" desktop" in text
     assert ".zshrc" in text
+
+
+def test_installer_launches_app_and_supports_no_launch():
+    text = Path("scripts/install.sh").read_text()
+    assert "--no-launch" in text
+    assert "NO_LAUNCH" in text
+    assert "Opening TelegramDrive" in text
+    # only launches when a graphical session exists
+    assert 'DISPLAY' in text and 'WAYLAND_DISPLAY' in text

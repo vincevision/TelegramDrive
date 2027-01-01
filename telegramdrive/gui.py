@@ -314,10 +314,18 @@ def run_gui(cfg: Config) -> None:
                 return
             cfg.api_hash = entries["api_hash"].get().strip()
             cfg.phone = entries["phone"].get().strip()
+            if not (cfg.api_id and cfg.api_hash):
+                messagebox.showerror(
+                    TITLE,
+                    "Both api_id and api_hash are required.\n\n"
+                    "Create them at https://my.telegram.org/apps",
+                    parent=win,
+                )
+                return
             save_config(cfg, None)
             win.destroy()
             status.set("Settings saved — now click 'Sign in…'")
-            log("Settings saved.")
+            log("Settings saved. Now click 'Sign in…' and scan the QR code.")
 
         tk.Button(win, text="Save", width=12, command=save).grid(
             row=4, column=1, padx=10, pady=12, sticky="e")
@@ -406,8 +414,11 @@ def run_gui(cfg: Config) -> None:
     refresh_files()
     set_mounted(desktop.is_mounted(cfg.mount_path))
     if not cfg.is_configured:
-        log("Welcome! Click Settings… to paste your api_id/api_hash, then Sign in….")
-        status.set("Not set up yet")
+        log("Welcome! Paste your api_id/api_hash to get started.")
+        status.set("First run — let's set up your Telegram account")
+        # Open the setup dialog automatically: the icon was just installed and
+        # people should not have to hunt for it.
+        root.after(400, do_settings)
     else:
         log(f"Config: {cfg.config_path if hasattr(cfg, 'config_path') else '~/.telegramdrive/config.yaml'}")
         status.set("Ready — click Mount drive, or Sign in… if this is a new machine")
