@@ -1,0 +1,346 @@
+"""Telegram backend — the actual cloud storage.
+
+Uses Telethon (MTProto) rather than the Bot API so files up to ~2 GB
+(free accounts) / 4 GB (Premium) work, and you log in as *yourself* —
+no bot token, no 20 MB Bot API limit.
+
+Every uploaded file carries a tiny JSON caption:
+    {"td":1,"path":"/docs/a.pdf","sha256":"...","size":123,"mtime":...}
+That caption is what lets TelegramDrive rebuild the whole drive index
+from Telegram alone on a new PC.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import getpass
+import logging
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from telethon import TelegramClient as _TelethonClient
+from telethon.errors import FloodWaitError, SessionPasswordNeededError
+
+from .config import Config
+from .metadata import FileRecord, MetadataStore
+from .utils import (
+    caption_for,
+    guess_mime,
+    join_parts,
+    normalize_remote,
+    parse_caption,
+    remote_name,
+    remote_parent,
+    sha256_of_file,
+    split_parts,
+    write_part,
+)
+
+log = logging.getLogger(__name__)
+PART_RE = re.compile(r"^(?P<base>.*)\.part(?P<idx>\d+)of(?P<total>\d+)$")
+
+
+class TelegramDriveError(RuntimeError):
+    pass
+
+
+class TelegramClient:
+    def __init__(self, cfg: Config, store: MetadataStore, progress=None):
+        if not cfg.is_configured:
+            raise TelegramDriveError(
+                "api_id/api_hash not set. Run `telegramdrive init` and fill in "
+                "values from https://my.telegram.org/apps"
+            )
+        cfg.ensure_dirs()
+        self.cfg = cfg
+        self.store = store
+        self.progress = progress  # callable(done, total) or None
+        self._client: _TelethonClient | None = None
+        self._chat = None  # resolved backup chat entity
+
+    # -- lifecycle -----------------------------------------------------
+    async def connect(self) -> None:
+        self._client = _TelethonClient(
+            str(self.cfg.session_path), self.cfg.api_id, self.cfg.api_hash
+        )
+        await self._client.connect()
+        if not await self._client.is_user_authorized():
+            await self._login_interactive()
+
+    async def _login_interactive(self) -> None:
+        assert self._client is not None
+        phone = self.cfg.phone or input("Telegram phone (e.g. +254700000000): ").strip()
+        self.cfg.phone = phone
+        await self._client.send_code_request(phone)
+        code = input("Login code sent to Telegram (check your chats): ").strip()
+        try:
+            await self._client.sign_in(phone, code)
+        except SessionPasswordNeededError:
+            pw = getpass.getpass("Two-step verification password: ")
+            await self._client.sign_in(password=pw)
+        log.info("Logged in to Telegram as %s", phone)
+
+    async def disconnect(self) -> None:
+        if self._client:
+            await self._client.disconnect()
+            self._client = None
+
+    async def __aenter__(self):
+        await self.connect()
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.disconnect()
+
+    # -- backup chat ---------------------------------------------------
+    async def ensure_backup_chat(self):
+        """Resolve the backup chat, creating it if needed.
+
+        Preference: configured id/username -> existing channel with our
+        title -> create a new private channel 'TelegramDrive Backup'.
+        """
+        assert self._client is not None
+        if self._chat is not None:
+            return self._chat
+
+        if self.cfg.backup_chat_id:
+            try:
+                self._chat = await self._client.get_entity(self.cfg.backup_chat_id)
+                return self._chat
+            except Exception as exc:  # noqa: BLE001
+                raise TelegramDriveError(
+                    f"Could not open backup chat {self.cfg.backup_chat_id!r}: {exc}"
+                ) from exc
+
+        # look for an existing channel we own with our title
+        async for dialog in self._client.iter_dialogs():
+            if getattr(dialog.entity, "title", None) == self.cfg.backup_chat_title:
+                self._chat = dialog.entity
+                self.cfg.backup_chat_id = str(self._chat.id)
+                return self._chat
+
+        # create a new private channel — this is your 'backup folder'
+        result = await self._client.create_channel(
+            title=self.cfg.backup_chat_title,
+            about="TelegramDrive automatic backup. Do not delete.",
+            megagroup=False,
+        )
+        # create_channel normally returns the Channel, but handle Updates too
+        if hasattr(result, "chats"):
+            self._chat = next(
+                (c for c in result.chats if getattr(c, "title", None) == self.cfg.backup_chat_title),
+                None,
+            )
+        else:
+            self._chat = result
+        if self._chat is None or not hasattr(self._chat, "id"):
+            raise TelegramDriveError("Could not determine the created backup channel")
+        try:
+            self._chat = await self._client.get_entity(self._chat.id)
+        except Exception:  # noqa: BLE001
+            pass
+        self.cfg.backup_chat_id = str(self._chat.id)
+        log.info("Created backup channel %s (id=%s)", self.cfg.backup_chat_title, self._chat.id)
+        return self._chat
+
+    # -- helpers -------------------------------------------------------
+    async def _send_with_flood_retry(self, coro_factory):
+        """Run a coroutine, honouring Telegram FloodWait by sleeping."""
+        while True:
+            try:
+                return await coro_factory()
+            except FloodWaitError as e:
+                wait = int(getattr(e, "seconds", 30))
+                log.warning("Telegram flood wait: sleeping %ss", wait)
+                await asyncio.sleep(wait)
+
+    def _report(self, done: int, total: int) -> None:
+        if self.progress:
+            self.progress(done, total)
+        elif total:
+            log.info("  %d%% (%d/%d bytes)", int(100 * done / total), done, total)
+
+    # -- upload --------------------------------------------------------
+    async def upload_file(self, local_path: str | Path, remote_path: str | None = None) -> FileRecord:
+        """Upload a local file to the drive. Skips if hash unchanged."""
+        assert self._client is not None
+        chat = await self.ensure_backup_chat()
+        local = Path(local_path)
+        if not local.is_file():
+            raise TelegramDriveError(f"Not a file: {local}")
+        remote = normalize_remote(remote_path or ("/" + local.name))
+        size = local.stat().st_size
+        digest = sha256_of_file(local)
+        mtime = local.stat().st_mtime
+
+        existing = self.store.get(remote)
+        if existing and existing.sha256 == digest and existing.telegram_msg_id:
+            log.info("Unchanged, skipping %s", remote)
+            return existing
+
+        # delete previous version's message(s) so Telegram stays clean
+        if existing and existing.telegram_msg_id:
+            old_ids = [int(x) for x in (existing.telegram_file_id or str(existing.telegram_msg_id)).split(",") if x]
+            for mid in old_ids:
+                await self._delete_message(mid)
+
+        parts = split_parts(size, self.cfg.chunk_size_mb)
+        msg_ids: list[int] = []
+        tmpdir = Path(tempfile.mkdtemp(prefix="td-upload-"))
+        try:
+            for i in range(parts):
+                if parts == 1:
+                    part_path = local
+                else:
+                    part_path = write_part(local, tmpdir / f"part{i}", i, self.cfg.chunk_size_mb)
+                caption = caption_for(
+                    remote if parts == 1 else f"{remote}.part{i+1}of{parts}",
+                    digest, size, mtime,
+                )
+                msg = await self._send_with_flood_retry(
+                    lambda p=part_path, c=caption: self._client.send_file(
+                        chat, p, caption=c, force_document=True,
+                        progress_callback=lambda d, t: self._report(d, t),
+                    )
+                )
+                msg_ids.append(msg.id)
+                log.info("Uploaded %s (part %d/%d) -> msg %d", remote, i + 1, parts, msg.id)
+        finally:
+            for f in tmpdir.iterdir():
+                f.unlink(missing_ok=True)
+            tmpdir.rmdir()
+
+        rec = FileRecord(
+            path=remote, name=remote.rsplit("/", 1)[-1], size=size,
+            mime=guess_mime(remote), sha256=digest,
+            telegram_msg_id=msg_ids[0] if msg_ids else None,
+            telegram_file_id=",".join(str(m) for m in msg_ids),
+            is_dir=False, mtime=mtime,
+        )
+        self.store.ensure_dir(remote_parent(remote))
+        return self.store.upsert(rec)
+
+    async def upload_dir(self, local_dir: str | Path, remote_base: str = "/") -> list[FileRecord]:
+        local_dir = Path(local_dir)
+        remote_base = normalize_remote(remote_base)
+        out = []
+        for root, _dirs, files in os.walk(local_dir):
+            for name in files:
+                local = Path(root) / name
+                rel = local.relative_to(local_dir).as_posix()
+                remote = normalize_remote(remote_base.rstrip("/") + "/" + rel)
+                out.append(await self.upload_file(local, remote))
+        return out
+
+    # -- download ------------------------------------------------------
+    async def download_file(self, remote_path: str, local_path: str | Path | None = None) -> Path:
+        assert self._client is not None
+        rec = self.store.get(remote_path)
+        if not rec or not rec.telegram_msg_id:
+            raise TelegramDriveError(f"Not in drive index: {remote_path} (try `telegramdrive sync --from-telegram`)")
+        local = Path(local_path) if local_path else self.cfg.cache_path / rec.path.lstrip("/")
+        local.parent.mkdir(parents=True, exist_ok=True)
+
+        msg_ids = [int(x) for x in (rec.telegram_file_id or str(rec.telegram_msg_id)).split(",") if x]
+        if len(msg_ids) == 1:
+            msg = await self._client.get_messages(await self.ensure_backup_chat(), ids=msg_ids[0])
+            await self._client.download_media(
+                msg, file=str(local),
+                progress_callback=lambda d, t: self._report(d, t),
+            )
+        else:
+            # reassemble split parts
+            tmpdir = Path(tempfile.mkdtemp(prefix="td-dl-"))
+            parts = []
+            for i, mid in enumerate(msg_ids):
+                msg = await self._client.get_messages(await self.ensure_backup_chat(), ids=mid)
+                part = tmpdir / f"part{i}"
+                await self._client.download_media(msg, file=str(part))
+                parts.append(part)
+            join_parts(parts, local)
+            for p in parts:
+                p.unlink(missing_ok=True)
+            tmpdir.rmdir()
+
+        # verify integrity when we have a hash
+        if rec.sha256:
+            got = sha256_of_file(local)
+            if got != rec.sha256:
+                raise TelegramDriveError(f"Hash mismatch for {remote_path}: expected {rec.sha256}, got {got}")
+        return local
+
+    # -- delete --------------------------------------------------------
+    async def _delete_message(self, msg_id: int) -> None:
+        assert self._client is not None
+        chat = await self.ensure_backup_chat()
+        try:
+            await self._client.delete_messages(chat, [msg_id])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not delete Telegram message %d: %s", msg_id, exc)
+
+    async def delete_file(self, remote_path: str) -> bool:
+        rec = self.store.get(remote_path)
+        if not rec:
+            return False
+        if rec.telegram_msg_id:
+            msg_ids = [int(x) for x in (rec.telegram_file_id or str(rec.telegram_msg_id)).split(",") if x]
+            for mid in msg_ids:
+                await self._delete_message(mid)
+        return self.store.delete(remote_path)
+
+    # -- rebuild index from Telegram -----------------------------------
+    async def rebuild_index(self) -> int:
+        """Scan the backup chat and rebuild the local index from captions.
+        This is the 'new PC / lost DB' recovery path; Telegram is the source
+        of truth, so stale local entries are cleared first."""
+        assert self._client is not None
+        chat = await self.ensure_backup_chat()
+        records: dict[str, tuple[int, dict]] = {}
+        parts_by_base: dict[str, dict[int, tuple[int, dict]]] = {}
+        async for msg in self._client.iter_messages(chat):
+            meta = parse_caption(getattr(msg, "text", None) or getattr(msg, "caption", None))
+            if not meta:
+                continue
+            path = normalize_remote(meta["path"])
+            match = PART_RE.match(path)
+            if match:
+                parts_by_base.setdefault(match.group("base"), {})[int(match.group("idx"))] = (msg.id, meta)
+            else:
+                records[path] = (msg.id, meta)
+
+        # Merge split-file part messages into their parent file record.
+        for base, part_map in parts_by_base.items():
+            ids = [part_map[i][0] for i in sorted(part_map)]
+            if base in records:
+                msg_id, meta = records[base]
+                meta = dict(meta)
+            else:
+                first = part_map[min(part_map)]
+                msg_id, meta = first[0], dict(first[1])
+            meta["telegram_file_id"] = ",".join(str(m) for m in ids)
+            records[base] = (msg_id, meta)
+
+        self.store.clear()
+        for path, (msg_id, meta) in records.items():
+            rec = FileRecord(
+                path=path, name=remote_name(path),
+                size=int(meta.get("size", 0)), sha256=meta.get("sha256", ""),
+                telegram_msg_id=msg_id,
+                telegram_file_id=str(meta.get("telegram_file_id", msg_id)),
+                mime=guess_mime(path), mtime=float(meta.get("mtime", 0)),
+            )
+            self.store.ensure_dir(remote_parent(path))
+            self.store.upsert(rec)
+        log.info("Rebuilt index: %d files from Telegram", len(records))
+        return len(records)
+
+    # -- sync helpers --------------------------------------------------
+    async def pull_all(self, dest_dir: str | Path) -> list[Path]:
+        """Download every file in the index into dest_dir (mirror mode)."""
+        dest = Path(dest_dir)
+        out = []
+        for rec in self.store.all_files():
+            out.append(await self.download_file(rec.path, dest / rec.path.lstrip("/")))
+        return out

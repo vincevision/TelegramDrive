@@ -1,0 +1,31 @@
+# TelegramDrive — example configuration
+# Copy to ~/.telegramdrive/config.yaml  (or run: telegramdrive init)
+#
+# Get api_id / api_hash free from https://my.telegram.org/apps
+# (create an app — any name/platform works)
+
+api_id: 1234567
+api_hash: "0123456789abcdef0123456789abcdef"
+phone: "+254700000000"          # your Telegram phone, international format
+
+# Backup chat: leave empty and TelegramDrive will create a private
+# channel called "TelegramDrive Backup" on first login.
+# Or paste the chat id / @username of a group/channel you created yourself.
+backup_chat_id: ""             # e.g. -1001234567890  or  @my_backup_channel
+backup_chat_title: "TelegramDrive Backup"
+
+# Where the virtual drive appears on your PC
+mount_point: "~/TelegramDrive" # Linux/macOS FUSE mount, or Windows drive mount
+mirror_dir: "~/TelegramDrive-mirror"  # universal fallback folder (all OS, no driver)
+
+# Local state (safe defaults — you usually don't need to change these)
+cache_dir: "~/.telegramdrive/cache"
+db_path: "~/.telegramdrive/telegramdrive.db"
+session_file: "~/.telegramdrive/telegramdrive.session"
+
+# Uploads larger than this are split into parts (Telegram free limit ~2 GB/file)
+chunk_size_mb: 1900
+# Seconds to wait for a file to finish being written before uploading it
+stable_seconds: 1.5
+# Poll interval when watchdog is unavailable
+poll_interval_seconds: 2.0
